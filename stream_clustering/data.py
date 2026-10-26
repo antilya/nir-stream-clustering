@@ -30,6 +30,8 @@ class WCEPDataset:
     flagged_duplicates: frozenset[int]
     order: list[int]
     embeddings: np.ndarray
+    data_sha256: str | None = None
+    embeddings_sha256: str | None = None
 
 
 def _day(value: int | float | str) -> date:
@@ -83,7 +85,7 @@ def _read_articles(raw: dict) -> tuple[list[WCEPArticle], dict[int, str], frozen
 
 def _check_embedding_pair(
     data_hash: str, embeddings_path: Path, metadata_path: Path | None,
-) -> bool:
+) -> str:
     pinned_hash = _WCEP_EMBEDDING_HASHES.get(data_hash)
     if metadata_path is None:
         sidecar = embeddings_path.with_suffix(".json")
@@ -107,7 +109,7 @@ def _check_embedding_pair(
     actual = digest.hexdigest()
     if expected != actual:
         raise ValueError("embedding checksum mismatch")
-    return actual == pinned_hash
+    return actual
 
 
 def load_wcep(
@@ -116,7 +118,7 @@ def load_wcep(
     data = Path(data_path).read_bytes()
     embeddings_path = Path(embeddings_path)
     data_hash = hashlib.sha256(data).hexdigest()
-    pinned_pair = _check_embedding_pair(
+    embeddings_hash = _check_embedding_pair(
         data_hash, embeddings_path, Path(metadata_path) if metadata_path is not None else None,
     )
     articles, labels, flagged = _read_articles(json.loads(data))
@@ -126,9 +128,9 @@ def load_wcep(
         raise ValueError("invalid embedding shape")
     if embeddings.dtype.kind != "f":
         raise ValueError("embeddings must have a float dtype")
-    if not pinned_pair and (
+    if _WCEP_EMBEDDING_HASHES.get(data_hash) != embeddings_hash and (
         not np.isfinite(embeddings).all() or not embeddings.any(axis=1).all()
     ):
         raise ValueError("embeddings must be finite and nonzero")
     order = [article.row_id for article in sorted(articles, key=lambda article: article.day)]
-    return WCEPDataset(articles, labels, flagged, order, embeddings)
+    return WCEPDataset(articles, labels, flagged, order, embeddings, data_hash, embeddings_hash)

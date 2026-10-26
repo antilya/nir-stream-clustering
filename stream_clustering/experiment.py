@@ -1,9 +1,15 @@
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
 from datetime import date
 
+from numpy.typing import ArrayLike
+
+from .data import WCEPDataset
 from .engine import EngineConfig, StreamEngine
 from .evaluation import Evaluator
+
+
+WCEP_CONFIG = EngineConfig(assignment_threshold=0.65, memory_days=7)
 
 
 @dataclass(frozen=True)
@@ -20,6 +26,26 @@ class _EvaluationDataset:
     flagged_duplicates: frozenset[int] = frozenset()
 
 
+def _execute(
+    dataset: _EvaluationDataset | WCEPDataset,
+    embeddings: ArrayLike,
+    order: Iterable[int],
+    *,
+    budget: int | None,
+    delay: int,
+    config: EngineConfig | None,
+    virtual_delays: tuple[int, ...] = (),
+) -> tuple[StreamEngine, dict]:
+    evaluator = Evaluator(dataset, virtual_delays=virtual_delays)
+    engine = StreamEngine(
+        embeddings, config=config, budget=budget, delay=delay, observer=evaluator,
+    )
+    for row_id in order:
+        engine.arrive(row_id, dataset.articles[row_id].day)
+    engine.finish()
+    return engine, evaluator.result(engine)
+
+
 def run_stream(
     articles: Sequence[Article],
     *,
@@ -32,12 +58,41 @@ def run_stream(
 
     embeddings = [article.embedding for article in articles]
     labels = {row_id: article.label for row_id, article in enumerate(articles)}
-    evaluator = Evaluator(_EvaluationDataset(articles, labels))
-    engine = StreamEngine(
-        embeddings, config=config, budget=budget, delay=delay, observer=evaluator,
+    _, result = _execute(
+        _EvaluationDataset(articles, labels), embeddings, range(len(articles)),
+        config=config, budget=budget, delay=delay,
     )
+    return result
 
-    for row_id, article in enumerate(articles):
-        engine.arrive(row_id, article.day)
-    engine.finish()
-    return evaluator.result(engine)
+
+def run_wcep(
+    dataset: WCEPDataset,
+    *,
+    budget: int | None,
+    delay: int,
+    config: EngineConfig = WCEP_CONFIG,
+) -> dict:
+    engine, result = _execute(
+        dataset, dataset.embeddings, dataset.order,
+        config=config, budget=budget, delay=delay,
+        virtual_delays=(1, 3, 10) if delay == 0 else (),
+    )
+    requests, accepted = engine.request_log, engine.accepted_changes
+    blocked = len(requests) - len(accepted)
+    return {
+        "order": "original",
+        "B": budget,
+        "m": delay,
+        "config": asdict(engine.config),
+        "data_sha256": dataset.data_sha256,
+        "embeddings_sha256": dataset.embeddings_sha256,
+        "result": result,
+        "budget_use": {
+            "requests": len(requests),
+            "accepted": len(accepted),
+            "blocked": blocked,
+            "binding": blocked > 0,
+        },
+        "requests": requests,
+        "accepted_changes": accepted,
+    }
