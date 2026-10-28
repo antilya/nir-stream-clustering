@@ -96,3 +96,25 @@ def run_wcep(
         "requests": requests,
         "accepted_changes": accepted,
     }
+
+
+def run_wcep_pair(
+    dataset: WCEPDataset,
+    *,
+    budget: int | None,
+    config: EngineConfig = WCEP_CONFIG,
+) -> dict:
+    m0 = run_wcep(dataset, budget=budget, delay=0, config=config)
+    m1 = run_wcep(dataset, budget=budget, delay=1, config=config)
+    delays_m1 = {row["class_id"]: row["delay"] for row in m1["result"]["classes"]}
+    class_gains = []
+    for row in m0["result"]["classes"]:
+        class_id = row["class_id"]
+        delay_m0, delay_m1 = row["delay"], delays_m1[class_id]
+        class_gains.append({
+            "class_id": class_id,
+            "delay_m0": delay_m0,
+            "delay_m1": delay_m1,
+            "gain": delay_m0 - delay_m1,
+        })
+    return {"m0": m0, "m1": m1, "class_gains": class_gains}

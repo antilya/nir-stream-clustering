@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 
 from .data import load_wcep
 from .demo import main as demo
-from .experiment import run_wcep
+from .experiment import run_wcep, run_wcep_pair
 
 
 def _budget(value: str) -> int | None:
@@ -38,29 +38,34 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     load = commands.add_parser("load", help="Load WCEP data")
     run = commands.add_parser("run", help="Run a WCEP experiment")
-    for command in (load, run):
+    pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP")
+    for command in (load, run, pair):
         command.add_argument("--data", type=Path, required=True, help="WCEP JSON")
         command.add_argument("--embeddings", type=Path, required=True, help="Embeddings NPY")
         command.add_argument("--metadata", type=Path, help="JSON with data_sha256 and sha256")
-    run.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
+    for command in (run, pair):
+        command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
+        command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
-    run.add_argument("--output", type=Path, required=True, help="New result JSON")
     args = parser.parse_args()
 
     if args.command is None:
         demo()
         return
 
-    if args.command == "run":
-        if args.delay < 0:
-            run.error("m must be nonnegative")
-        if args.output.exists() or args.output.is_symlink():
-            run.error(f"output already exists: {args.output}")
+    if args.command == "run" and args.delay < 0:
+        run.error("m must be nonnegative")
+    if args.command != "load" and (args.output.exists() or args.output.is_symlink()):
+        commands.choices[args.command].error(f"output already exists: {args.output}")
 
     try:
         dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
-        if args.command == "run":
-            _save(args.output, run_wcep(dataset, budget=args.budget, delay=args.delay))
+        if args.command != "load":
+            if args.command == "run":
+                result = run_wcep(dataset, budget=args.budget, delay=args.delay)
+            else:
+                result = run_wcep_pair(dataset, budget=args.budget)
+            _save(args.output, result)
             print(f"Saved {args.output}")
             return
     except (OSError, ValueError) as error:

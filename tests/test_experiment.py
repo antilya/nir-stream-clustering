@@ -11,12 +11,12 @@ import numpy as np
 
 
 class TestWCEPExperiment(unittest.TestCase):
-    def test_run_saves_metrics_and_transfer_history(self):
+    def test_run_and_pair_save_results(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             data = root / "articles.json"
             embeddings = root / "embeddings.npy"
-            angles = [0, 0, 63, 32, 74, 80, 80, 37, 0, 37, 37, 37]
+            angles = [0, 0, 89, 45, 106, 114, 114, 53, 0, 53, 53, 53]
             labels = "AACBCCCBABBB"
             source = {name: {} for name in ("id", "date", "title", "text", "story")}
             vectors = []
@@ -36,19 +36,20 @@ class TestWCEPExperiment(unittest.TestCase):
                 "sha256": hashlib.sha256(embeddings.read_bytes()).hexdigest(),
             }
             embeddings.with_suffix(".json").write_text(json.dumps(checksums), encoding="utf-8")
-            command = [
-                sys.executable, "-B", "-m", "stream_clustering", "run",
-                "--data", str(data), "--embeddings", str(embeddings),
-            ]
-            for delay, inclusion, budget in ((0, 7, "1"), (1, 8, "1"), (1, 8, "unlimited")):
+            command = [sys.executable, "-B", "-m", "stream_clustering"]
+            inputs = ["--data", str(data), "--embeddings", str(embeddings)]
+            reports = {}
+            for delay, inclusion, budget in ((0, 7, "1"), (1, 9, "1"), (1, 9, "unlimited")):
                 with self.subTest(delay=delay, budget=budget):
                     output = root / "results" / f"b{budget}_m{delay}.json"
                     args = command + [
+                        "run", *inputs,
                         "--budget", budget, "--delay", str(delay), "--output", str(output),
                     ]
                     completed = subprocess.run(args, capture_output=True, text=True)
                     self.assertEqual(completed.returncode, 0, completed.stderr)
                     payload = json.loads(output.read_bytes())
+                    reports[budget, delay] = payload
                     self.assertEqual(payload["B"], None if budget == "unlimited" else int(budget))
                     self.assertEqual(payload["m"], delay)
                     self.assertEqual(payload["data_sha256"], checksums["data_sha256"])
@@ -76,3 +77,16 @@ class TestWCEPExperiment(unittest.TestCase):
             self.assertEqual(retry.returncode, 2)
             self.assertIn("output already exists", retry.stderr)
             self.assertEqual(output.read_bytes(), previous)
+
+            output = root / "results" / "pair.json"
+            args = command + ["pair", *inputs, "--budget", "1", "--output", str(output)]
+            completed = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            pair = json.loads(output.read_bytes())
+            self.assertEqual(pair["m0"], reports["1", 0])
+            self.assertEqual(pair["m1"], reports["1", 1])
+            self.assertEqual(pair["class_gains"], [
+                {"class_id": "A", "delay_m0": 3, "delay_m1": 3, "gain": 0},
+                {"class_id": "B", "delay_m0": 5, "delay_m1": 4, "gain": 1},
+                {"class_id": "C", "delay_m0": 3, "delay_m1": 3, "gain": 0},
+            ])
