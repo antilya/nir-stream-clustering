@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from stream_clustering.analysis import summarize_h1
+
 
 class TestWCEPExperiment(unittest.TestCase):
     def test_run_and_pair_save_results(self):
@@ -90,3 +92,49 @@ class TestWCEPExperiment(unittest.TestCase):
                 {"class_id": "B", "delay_m0": 5, "delay_m1": 4, "gain": 1},
                 {"class_id": "C", "delay_m0": 3, "delay_m1": 3, "gain": 0},
             ])
+            self.assertEqual(pair["h1"], {
+                "classes": 1,
+                "class_share": 1 / 3,
+                "article_share": 5 / 12,
+                "mean_gain": 1.0,
+                "improved": 1,
+                "worsened": 0,
+                "unchanged": 0,
+                "class_gains": [pair["class_gains"][1]],
+            })
+
+    def test_h1_selects_early_baseline_errors(self):
+        labels = dict(enumerate("AAAABBBBCCCCDDDDEEEE"))
+        order = list(reversed(labels))
+        third = {"row_id": 1, "class_id": "A", "eligible": True, "error": True}
+        excluded = [
+            {"row_id": 4, "class_id": "B", "eligible": True, "error": True},
+            {"row_id": 11, "class_id": "C", "eligible": False, "error": True},
+            {"row_id": 15, "class_id": "D", "eligible": True, "error": False},
+        ]
+        first = {"row_id": 19, "class_id": "E", "eligible": True, "error": True}
+        gains = [
+            {"class_id": label, "delay_m0": before, "delay_m1": after, "gain": before - after}
+            for label, before, after in [("A", 3, 4), ("B", 4, 4), ("C", 3, 3), ("D", 3, 3), ("E", 3, 3)]
+        ]
+
+        self.assertEqual(summarize_h1(labels, order, [third, third, *excluded, first], gains), {
+            "classes": 2,
+            "class_share": 2 / 5,
+            "article_share": 8 / 20,
+            "mean_gain": -0.5,
+            "improved": 0,
+            "worsened": 1,
+            "unchanged": 1,
+            "class_gains": [gains[0], gains[4]],
+        })
+        self.assertEqual(summarize_h1(labels, order, excluded, gains), {
+            "classes": 0,
+            "class_share": 0.0,
+            "article_share": 0.0,
+            "mean_gain": None,
+            "improved": 0,
+            "worsened": 0,
+            "unchanged": 0,
+            "class_gains": [],
+        })

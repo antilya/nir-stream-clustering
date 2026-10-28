@@ -4,6 +4,7 @@ from datetime import date
 
 from numpy.typing import ArrayLike
 
+from .analysis import summarize_h1
 from .data import WCEPDataset
 from .engine import EngineConfig, StreamEngine
 from .evaluation import Evaluator
@@ -117,4 +118,5 @@ def run_wcep_pair(
             "delay_m1": delay_m1,
             "gain": delay_m0 - delay_m1,
         })
-    return {"m0": m0, "m1": m1, "class_gains": class_gains}
+    h1 = summarize_h1(dataset.labels, dataset.order, m0["result"]["transfers"], class_gains)
+    return {"m0": m0, "m1": m1, "class_gains": class_gains, "h1": h1}
