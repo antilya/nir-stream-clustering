@@ -3,6 +3,7 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from itertools import groupby
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +33,19 @@ class WCEPDataset:
     embeddings: np.ndarray
     data_sha256: str | None = None
     embeddings_sha256: str | None = None
+
+
+def order_rows(dataset: WCEPDataset, seed: int | None = None) -> list[int]:
+    if seed is None:
+        return dataset.order
+
+    rng = np.random.default_rng(seed)
+    order = []
+    for _, group in groupby(dataset.order, key=lambda row_id: dataset.articles[row_id].day):
+        rows = list(group)
+        rng.shuffle(rows)
+        order.extend(rows)
+    return order
 
 
 def _day(value: int | float | str) -> date:

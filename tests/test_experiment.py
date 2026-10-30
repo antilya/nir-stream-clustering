@@ -103,6 +103,20 @@ class TestWCEPExperiment(unittest.TestCase):
                 "class_gains": [pair["class_gains"][1]],
             })
 
+            output = root / "results" / "h2.json"
+            args = command + ["h2", *inputs, "--repeats", "1", "--output", str(output)]
+            completed = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            h2 = json.loads(output.read_bytes())
+            self.assertEqual(h2["budgets"], {"low": 11, "high": None})
+            self.assertEqual(h2["delays"], [0, 1])
+            self.assertEqual([(row["order"], row["seed"]) for row in h2["orders"]], [
+                ("original", None), ("seed0", 0),
+            ])
+            self.assertEqual(h2["orders"][0]["common"]["class_gains"], [
+                {"class_id": "B", "gain_low": 1, "gain_high": 1, "difference": 0},
+            ])
+
     def test_h1_selects_early_baseline_errors(self):
         labels = dict(enumerate("AAAABBBBCCCCDDDDEEEE"))
         order = list(reversed(labels))

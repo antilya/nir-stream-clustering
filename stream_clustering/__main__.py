@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 
 from .data import load_wcep
 from .demo import main as demo
-from .experiment import run_wcep, run_wcep_pair
+from .experiment import H2_REPEATS, run_h2, run_wcep, run_wcep_pair
 
 
 def _budget(value: str) -> int | None:
@@ -39,14 +39,17 @@ def main() -> None:
     load = commands.add_parser("load", help="Load WCEP data")
     run = commands.add_parser("run", help="Run a WCEP experiment")
     pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP")
-    for command in (load, run, pair):
+    h2 = commands.add_parser("h2", help="Compare H1 gains across budgets")
+    for command in (load, run, pair, h2):
         command.add_argument("--data", type=Path, required=True, help="WCEP JSON")
         command.add_argument("--embeddings", type=Path, required=True, help="Embeddings NPY")
         command.add_argument("--metadata", type=Path, help="JSON with data_sha256 and sha256")
     for command in (run, pair):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
+    for command in (run, pair, h2):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
+    h2.add_argument("--repeats", type=int, default=H2_REPEATS, help="Within-day shuffles (default: %(default)s)")
     args = parser.parse_args()
 
     if args.command is None:
@@ -55,6 +58,8 @@ def main() -> None:
 
     if args.command == "run" and args.delay < 0:
         run.error("m must be nonnegative")
+    if args.command == "h2" and args.repeats < 0:
+        h2.error("repeats must be a nonnegative integer")
     if args.command != "load" and (args.output.exists() or args.output.is_symlink()):
         commands.choices[args.command].error(f"output already exists: {args.output}")
 
@@ -63,8 +68,10 @@ def main() -> None:
         if args.command != "load":
             if args.command == "run":
                 result = run_wcep(dataset, budget=args.budget, delay=args.delay)
-            else:
+            elif args.command == "pair":
                 result = run_wcep_pair(dataset, budget=args.budget)
+            else:
+                result = run_h2(dataset, repeats=args.repeats)
             _save(args.output, result)
             print(f"Saved {args.output}")
             return

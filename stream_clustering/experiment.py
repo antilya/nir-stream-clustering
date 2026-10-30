@@ -1,16 +1,18 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
+from itertools import chain
 
 from numpy.typing import ArrayLike
 
-from .analysis import summarize_h1
-from .data import WCEPDataset
+from .analysis import compare_h2_order, summarize_h1, summarize_h2
+from .data import WCEPDataset, order_rows
 from .engine import EngineConfig, StreamEngine
 from .evaluation import Evaluator
 
 
 WCEP_CONFIG = EngineConfig(assignment_threshold=0.65, memory_days=7)
+H2_REPEATS = 29
 
 
 @dataclass(frozen=True)
@@ -66,22 +68,24 @@ def run_stream(
     return result
 
 
-def run_wcep(
+def _run_wcep(
     dataset: WCEPDataset,
+    order: list[int],
     *,
     budget: int | None,
     delay: int,
-    config: EngineConfig = WCEP_CONFIG,
+    config: EngineConfig,
+    seed: int | None,
 ) -> dict:
     engine, result = _execute(
-        dataset, dataset.embeddings, dataset.order,
+        dataset, dataset.embeddings, order,
         config=config, budget=budget, delay=delay,
         virtual_delays=(1, 3, 10) if delay == 0 else (),
     )
     requests, accepted = engine.request_log, engine.accepted_changes
     blocked = len(requests) - len(accepted)
     return {
-        "order": "original",
+        "order": "original" if seed is None else f"seed{seed}",
         "B": budget,
         "m": delay,
         "config": asdict(engine.config),
@@ -99,14 +103,26 @@ def run_wcep(
     }
 
 
+def run_wcep(
+    dataset: WCEPDataset,
+    *,
+    budget: int | None,
+    delay: int,
+    config: EngineConfig = WCEP_CONFIG,
+) -> dict:
+    return _run_wcep(dataset, dataset.order, budget=budget, delay=delay, config=config, seed=None)
+
+
 def run_wcep_pair(
     dataset: WCEPDataset,
     *,
     budget: int | None,
     config: EngineConfig = WCEP_CONFIG,
+    seed: int | None = None,
 ) -> dict:
-    m0 = run_wcep(dataset, budget=budget, delay=0, config=config)
-    m1 = run_wcep(dataset, budget=budget, delay=1, config=config)
+    order = order_rows(dataset, seed)
+    m0 = _run_wcep(dataset, order, budget=budget, delay=0, config=config, seed=seed)
+    m1 = _run_wcep(dataset, order, budget=budget, delay=1, config=config, seed=seed)
     delays_m1 = {row["class_id"]: row["delay"] for row in m1["result"]["classes"]}
     class_gains = []
     for row in m0["result"]["classes"]:
@@ -118,5 +134,31 @@ def run_wcep_pair(
             "delay_m1": delay_m1,
             "gain": delay_m0 - delay_m1,
         })
-    h1 = summarize_h1(dataset.labels, dataset.order, m0["result"]["transfers"], class_gains)
+    h1 = summarize_h1(dataset.labels, order, m0["result"]["transfers"], class_gains)
     return {"m0": m0, "m1": m1, "class_gains": class_gains, "h1": h1}
+
+
+def run_h2(
+    dataset: WCEPDataset,
+    *,
+    repeats: int = H2_REPEATS,
+    config: EngineConfig = WCEP_CONFIG,
+) -> dict:
+    if type(repeats) is not int or repeats < 0:
+        raise ValueError("repeats must be a nonnegative integer")
+
+    low_budget = 11
+    orders = []
+    for seed in chain((None,), range(repeats)):
+        low = run_wcep_pair(dataset, budget=low_budget, config=config, seed=seed)["h1"]
+        high = run_wcep_pair(dataset, budget=None, config=config, seed=seed)["h1"]
+        orders.append(compare_h2_order(low, high, seed=seed))
+    return {
+        "budgets": {"low": low_budget, "high": None},
+        "delays": [0, 1],
+        "config": asdict(config),
+        "data_sha256": dataset.data_sha256,
+        "embeddings_sha256": dataset.embeddings_sha256,
+        "orders": orders,
+        "summary": summarize_h2(orders),
+    }
