@@ -1,6 +1,16 @@
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import timedelta
 from heapq import heappop, heappush
+
+
+def transfer_category(counts: Mapping[str, int], label: str) -> str:
+    largest = max(counts.values(), default=0)
+    if counts.get(label, 0) < largest:
+        return "error"
+    if largest and sum(count == largest for count in counts.values()) == 1:
+        return "correct"
+    return "ambiguous"
 
 
 class Evaluator:
@@ -88,13 +98,9 @@ class Evaluator:
 
         label = self.labels[row_id]
         target = event["target"]
-        target_counts = self.cluster_counts.get(target, {})
         # Compare against the pre-move plurality.
-        own_count = target_counts.get(label, 0)
-        largest_count = max(target_counts.values(), default=0)
-        leaders = sum(count == largest_count for count in target_counts.values())
-        correct = largest_count > 0 and own_count == largest_count and leaders == 1
-        error = own_count < largest_count
+        category = transfer_category(self.cluster_counts.get(target, {}), label)
+        correct, error = category == "correct", category == "error"
 
         original_day = engine.dates[row_id]
         review_exit = (original_day + timedelta(days=engine.config.review_days)).isoformat()

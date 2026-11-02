@@ -117,6 +117,30 @@ class TestWCEPExperiment(unittest.TestCase):
                 {"class_id": "B", "gain_low": 1, "gain_high": 1, "difference": 0},
             ])
 
+            output = root / "results" / "precision.json"
+            args = command + ["precision", *inputs, "--repeats", "1", "--output", str(output)]
+            completed = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            precision = json.loads(output.read_bytes())
+            original, shuffled = precision["orders"]
+            self.assertEqual((original["seed"], shuffled["seed"]), (None, 0))
+            self.assertEqual(original["common"]["class_ids"], ["B"])
+            self.assertEqual(original["common"]["low"]["mean_gain"], 1.0)
+            self.assertEqual(original["common"]["low"]["m0"]["correct"], 0)
+            self.assertGreater(original["common"]["low"]["m0"]["error"], 0)
+
+            output = root / "results" / "controlled.json"
+            args = command + ["controlled-precision", *inputs, "--budget", "11", "--output", str(output)]
+            completed = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            controlled = json.loads(output.read_bytes())
+            low, midpoint, high = controlled["points"]
+            self.assertEqual([point["nominal_precision"] for point in controlled["points"]], [[0, 1], [1, 2], [1, 1]])
+            self.assertEqual([phase["phase"] for phase in midpoint["phases"]], [0, 1])
+            self.assertEqual(midpoint["mean_gain"], sum(phase["mean_gain"] for phase in midpoint["phases"]) / 2)
+            self.assertEqual(low["phases"][0]["m0"]["precision"]["correct"], 0)
+            self.assertEqual(high["phases"][0]["m0"]["precision"]["error"], 0)
+
     def test_h1_selects_early_baseline_errors(self):
         labels = dict(enumerate("AAAABBBBCCCCDDDDEEEE"))
         order = list(reversed(labels))

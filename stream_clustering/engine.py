@@ -229,6 +229,9 @@ class StreamEngine:
             self._budget_times.popleft()
         return self.budget is None or len(self._budget_times) < self.budget
 
+    def _move_delay(self, existing_target: bool) -> int:
+        return self.delay
+
     def _request_move(
         self, row_id: int, target: int | None, confidence: float, round_index: int
     ) -> int | None:
@@ -259,7 +262,7 @@ class StreamEngine:
         target_members = tuple(sorted(self.clusters[target].members)) if existing else ()
         # Send the next ID before creating the cluster.
         accepted_target = target if existing else self._next_cluster
-        delay = self.delay
+        delay = self._move_delay(existing)
         details = {
             "row_id": row_id,
             "source": source,

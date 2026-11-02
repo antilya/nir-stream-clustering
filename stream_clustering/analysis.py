@@ -3,6 +3,32 @@ from collections import Counter
 import numpy as np
 
 
+def summarize_transfer_precision(
+    transfers: list[dict], *, classes: set[str] | None = None,
+) -> dict:
+    correct = error = ambiguous = 0
+    for transfer in transfers:
+        if not transfer["eligible"] or (
+            classes is not None and transfer["class_id"] not in classes
+        ):
+            continue
+        if transfer["correct"]:
+            correct += 1
+        elif transfer["error"]:
+            error += 1
+        else:
+            ambiguous += 1
+
+    clear = correct + error
+    return {
+        "transfers": clear + ambiguous,
+        "correct": correct,
+        "error": error,
+        "ambiguous": ambiguous,
+        "precision": correct / clear if clear else None,
+    }
+
+
 def summarize_h1(
     labels: dict[int, str],
     order: list[int],
