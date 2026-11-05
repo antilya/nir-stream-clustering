@@ -7,12 +7,15 @@ from .data import load_wcep
 from .demo import main as demo
 from .experiment import (
     H2_REPEATS,
+    WCEP_CONFIG,
     run_controlled_precision,
     run_h2,
     run_natural_precision,
     run_wcep,
     run_wcep_pair,
 )
+from .exposure import summarize_exposure
+from .paired import PAIRED_DELAYS, run_paired_effects
 
 
 def _budget(value: str) -> int | None:
@@ -40,6 +43,25 @@ def _save(output: Path, result: dict) -> None:
         temporary.unlink()
 
 
+def _saved_exposure(path: Path) -> dict:
+    with path.open(encoding="utf-8") as stream:
+        baseline = json.load(stream)
+    try:
+        result = baseline["result"]
+        delays = result["virtual_delays"]
+        if baseline["m"] != 0 or not delays:
+            raise ValueError("baseline must be an m=0 run with virtual delays")
+        classes = {row["class_id"] for row in result["classes"]}
+        return {
+            **{key: baseline[key] for key in ("order", "B", "config", "data_sha256", "embeddings_sha256")},
+            "classes": len(classes),
+            "end_time": result["end_time"],
+            "exposure": {str(m): summarize_exposure(result, delay=m, classes=classes) for m in delays},
+        }
+    except (KeyError, TypeError) as error:
+        raise ValueError("invalid baseline report") from error
+
+
 def main() -> None:
     parser = ArgumentParser()
     commands = parser.add_subparsers(dest="command")
@@ -49,15 +71,20 @@ def main() -> None:
     h2 = commands.add_parser("h2", help="Compare H1 gains across budgets")
     precision = commands.add_parser("precision", help="Measure natural transfer precision")
     controlled = commands.add_parser("controlled-precision", help="Run controlled precision series")
-    for command in (load, run, pair, h2, precision, controlled):
+    paired = commands.add_parser("paired-effects", help="Delay one transfer per replay")
+    exposure = commands.add_parser("exposure", help="Measure S and W from an m=0 report")
+    for command in (load, run, pair, h2, precision, controlled, paired):
         command.add_argument("--data", type=Path, required=True, help="WCEP JSON")
         command.add_argument("--embeddings", type=Path, required=True, help="Embeddings NPY")
         command.add_argument("--metadata", type=Path, help="JSON with data_sha256 and sha256")
-    for command in (run, pair, controlled):
+    for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pair, h2, precision, controlled):
+    for command in (run, pair, h2, precision, controlled, paired, exposure):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
+    paired.add_argument("--delay", type=int, action="append", metavar="m", help="Delay to test (default: 1, 3, 10)")
+    paired.add_argument("--move-index", type=int, action="append", help="Replay only this accepted move (repeatable)")
+    exposure.add_argument("--baseline", type=Path, required=True, help="Saved m=0 run JSON")
     for command, repeats in ((h2, H2_REPEATS), (precision, 0)):
         command.add_argument("--repeats", type=int, default=repeats, help="Within-day shuffles (default: %(default)s)")
     args = parser.parse_args()
@@ -70,12 +97,24 @@ def main() -> None:
         run.error("m must be nonnegative")
     if args.command in ("h2", "precision") and args.repeats < 0:
         commands.choices[args.command].error("repeats must be a nonnegative integer")
+    if args.command == "paired-effects":
+        if args.delay and any(delay < 1 for delay in args.delay):
+            paired.error("m must be positive")
+        if args.move_index and any(index < 0 for index in args.move_index):
+            paired.error("move index must be nonnegative")
     if args.command != "load" and (args.output.exists() or args.output.is_symlink()):
         commands.choices[args.command].error(f"output already exists: {args.output}")
 
     try:
-        dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
-        if args.command != "load":
+        if args.command == "exposure":
+            result = _saved_exposure(args.baseline)
+        else:
+            dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
+            if args.command == "load":
+                rows, dimension = dataset.embeddings.shape
+                classes = len(set(dataset.labels.values()))
+                print(f"Articles: {rows}, classes: {classes}, dimensions: {dimension}")
+                return
             if args.command == "run":
                 result = run_wcep(dataset, budget=args.budget, delay=args.delay)
             elif args.command == "pair":
@@ -84,16 +123,17 @@ def main() -> None:
                 result = run_h2(dataset, repeats=args.repeats)
             elif args.command == "precision":
                 result = run_natural_precision(dataset, repeats=args.repeats)
-            else:
+            elif args.command == "controlled-precision":
                 result = run_controlled_precision(dataset, budget=args.budget)
-            _save(args.output, result)
-            print(f"Saved {args.output}")
-            return
+            else:
+                result = run_paired_effects(
+                    dataset, budget=args.budget, config=WCEP_CONFIG,
+                    delays=args.delay or PAIRED_DELAYS, move_indices=args.move_index,
+                )
+        _save(args.output, result)
+        print(f"Saved {args.output}")
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    rows, dimension = dataset.embeddings.shape
-    classes = len(set(dataset.labels.values()))
-    print(f"Articles: {rows}, classes: {classes}, dimensions: {dimension}")
 
 
 if __name__ == "__main__":

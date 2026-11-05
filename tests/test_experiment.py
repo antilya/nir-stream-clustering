@@ -103,6 +103,33 @@ class TestWCEPExperiment(unittest.TestCase):
                 "class_gains": [pair["class_gains"][1]],
             })
 
+            output = root / "results" / "exposure.json"
+            completed = subprocess.run(command + [
+                "exposure", "--baseline", str(output.with_name("b1_m0.json")), "--output", str(output),
+            ], capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            exposure = json.loads(output.read_bytes())
+            self.assertEqual(exposure["B"], 1)
+            self.assertEqual(exposure["classes"], 3)
+            self.assertEqual(list(exposure["exposure"]), ["1", "3", "10"])
+            self.assertGreater(exposure["exposure"]["1"]["error"], 0)
+
+            baseline = reports["1", 0]["result"]
+            transfer = next(row for row in baseline["transfers"] if row["row_id"] == 8)
+            output = root / "results" / "paired-effects.json"
+            completed = subprocess.run(command + [
+                "paired-effects", *inputs, "--budget", "1", "--delay", "1",
+                "--move-index", str(transfer["move_index"]), "--output", str(output),
+            ], capture_output=True, text=True)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            local = json.loads(output.read_bytes())
+            self.assertEqual(local["branch_count"], 1)
+            case, = local["cases"]
+            self.assertEqual((case["move_index"], case["row_id"], case["m"]), (transfer["move_index"], 8, 1))
+            self.assertEqual(case["own_gain"], 1)
+            self.assertEqual(local["coefficients"]["1"]["c"], 1 / case["baseline_window"])
+            self.assertIsNone(local["coefficients"]["1"]["b"])
+
             output = root / "results" / "h2.json"
             args = command + ["h2", *inputs, "--repeats", "1", "--output", str(output)]
             completed = subprocess.run(args, capture_output=True, text=True)
