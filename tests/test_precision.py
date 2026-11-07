@@ -1,10 +1,16 @@
 import unittest
+from datetime import date
 from fractions import Fraction
+from math import cos, radians, sin
 from types import SimpleNamespace
 
+import numpy as np
+
 from stream_clustering.analysis import summarize_transfer_precision
+from stream_clustering.data import WCEPArticle, WCEPDataset
 from stream_clustering.engine import EngineConfig
 from stream_clustering.evaluation import Evaluator
+from stream_clustering.experiment import run_controlled_precision
 from stream_clustering.precision import PrecisionEngine
 
 
@@ -44,6 +50,28 @@ class ControlledPrecisionTests(unittest.TestCase):
             vectors, config=EngineConfig(assignment_threshold=0.95, budget_window=1),
             budget=budget, delay=delay, evaluator=evaluator, precision=precision, phase=phase,
         )
+
+    def test_selected_quarter_points_average_all_four_phases(self):
+        angles = [0, 0, 89, 45, 106, 114, 114, 53, 0, 53, 53, 53]
+        order = list(range(len(angles)))
+        dataset = WCEPDataset(
+            articles=[WCEPArticle(i, str(i), date(2018, 1, 1 if i < 7 else 2)) for i in order],
+            labels=dict(enumerate("AACBCCCBABBB")),
+            flagged_duplicates=frozenset(),
+            order=order,
+            embeddings=np.array([(cos(radians(a)), sin(radians(a))) for a in angles]),
+        )
+
+        report = run_controlled_precision(dataset, budget=11, precisions=(Fraction(3, 4), Fraction(1, 4)))
+        self.assertEqual([point["nominal_precision"] for point in report["points"]], [[1, 4], [3, 4]])
+        for point, nonzero_phases in zip(report["points"], (3, 1)):
+            phases = point["phases"]
+            self.assertEqual([phase["phase"] for phase in phases], [0, 1, 2, 3])
+            self.assertEqual(sum(phase["mean_gain"] != 0 for phase in phases), nonzero_phases)
+            self.assertEqual(point["mean_gain"], nonzero_phases / 12)
+
+        with self.assertRaisesRegex(ValueError, "precision points"):
+            run_controlled_precision(dataset, budget=11, precisions=(Fraction(1, 3),))
 
     def test_missing_target_preserves_quota_and_budget(self):
         engine = self.make_engine(

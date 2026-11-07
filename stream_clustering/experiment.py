@@ -15,6 +15,7 @@ from .precision import PrecisionEngine
 
 WCEP_CONFIG = EngineConfig(assignment_threshold=0.65, memory_days=7)
 H2_REPEATS = 29
+PRECISION_POINTS = (Fraction(0), Fraction(1, 4), Fraction(1, 2), Fraction(3, 4), Fraction(1))
 
 
 @dataclass(frozen=True)
@@ -250,9 +251,14 @@ def run_controlled_precision(
     *,
     budget: int | None,
     config: EngineConfig = WCEP_CONFIG,
+    precisions: Iterable[Fraction] = PRECISION_POINTS[::2],
 ) -> dict:
+    precisions = tuple(precisions)
+    if not precisions or any(not isinstance(p, Fraction) or p not in PRECISION_POINTS for p in precisions):
+        raise ValueError("precision points must be 0, 1/4, 1/2, 3/4, or 1")
+
     points = []
-    for precision in (Fraction(0), Fraction(1, 2), Fraction(1)):
+    for precision in sorted(set(precisions)):
         phases = []
         total_gain = 0
         for phase in range(precision.denominator):

@@ -1,5 +1,6 @@
 import json
 from argparse import ArgumentParser, ArgumentTypeError
+from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -7,6 +8,7 @@ from .data import load_wcep
 from .demo import main as demo
 from .experiment import (
     H2_REPEATS,
+    PRECISION_POINTS,
     WCEP_CONFIG,
     run_controlled_precision,
     run_h2,
@@ -16,6 +18,7 @@ from .experiment import (
 )
 from .exposure import summarize_exposure
 from .paired import PAIRED_DELAYS, run_paired_effects
+from .threshold import compare_wcep_thresholds
 
 
 def _budget(value: str) -> int | None:
@@ -28,6 +31,13 @@ def _budget(value: str) -> int | None:
     except ValueError:
         pass
     raise ArgumentTypeError("B must be a positive integer or unlimited")
+
+
+def _quota(value: str) -> Fraction:
+    try:
+        return Fraction(value)
+    except (ValueError, ZeroDivisionError) as error:
+        raise ArgumentTypeError("invalid precision") from error
 
 
 def _save(output: Path, result: dict) -> None:
@@ -43,9 +53,13 @@ def _save(output: Path, result: dict) -> None:
         temporary.unlink()
 
 
-def _saved_exposure(path: Path) -> dict:
+def _read_report(path: Path) -> dict:
     with path.open(encoding="utf-8") as stream:
-        baseline = json.load(stream)
+        return json.load(stream)
+
+
+def _saved_exposure(path: Path) -> dict:
+    baseline = _read_report(path)
     try:
         result = baseline["result"]
         delays = result["virtual_delays"]
@@ -73,18 +87,27 @@ def main() -> None:
     controlled = commands.add_parser("controlled-precision", help="Run controlled precision series")
     paired = commands.add_parser("paired-effects", help="Delay one transfer per replay")
     exposure = commands.add_parser("exposure", help="Measure S and W from an m=0 report")
+    threshold = commands.add_parser("threshold", help="Forecast p* and compare quota boundaries")
     for command in (load, run, pair, h2, precision, controlled, paired):
         command.add_argument("--data", type=Path, required=True, help="WCEP JSON")
         command.add_argument("--embeddings", type=Path, required=True, help="Embeddings NPY")
         command.add_argument("--metadata", type=Path, help="JSON with data_sha256 and sha256")
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pair, h2, precision, controlled, paired, exposure):
+    for command in (run, pair, h2, precision, controlled, paired, exposure, threshold):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
     paired.add_argument("--delay", type=int, action="append", metavar="m", help="Delay to test (default: 1, 3, 10)")
     paired.add_argument("--move-index", type=int, action="append", help="Replay only this accepted move (repeatable)")
     exposure.add_argument("--baseline", type=Path, required=True, help="Saved m=0 run JSON")
+    controlled.add_argument(
+        "--precision", type=_quota, choices=PRECISION_POINTS, action="append", metavar="p",
+        help="Nominal quota (repeatable, default: 0, 1/2, 1)",
+    )
+    threshold.add_argument("--calibration", type=Path, required=True, help="WCEP18 paired-effects JSON")
+    threshold.add_argument("--exposure", type=Path, required=True, help="WCEP19 exposure JSON")
+    threshold.add_argument("--source", type=Path, action="append", required=True, help="WCEP18 controlled-precision JSON")
+    threshold.add_argument("--target", type=Path, action="append", required=True, help="WCEP19 controlled-precision JSON")
     for command, repeats in ((h2, H2_REPEATS), (precision, 0)):
         command.add_argument("--repeats", type=int, default=repeats, help="Within-day shuffles (default: %(default)s)")
     args = parser.parse_args()
@@ -108,6 +131,12 @@ def main() -> None:
     try:
         if args.command == "exposure":
             result = _saved_exposure(args.baseline)
+        elif args.command == "threshold":
+            result = compare_wcep_thresholds(
+                _read_report(args.calibration), _read_report(args.exposure),
+                source_reports=[_read_report(path) for path in args.source],
+                target_reports=[_read_report(path) for path in args.target],
+            )
         else:
             dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
             if args.command == "load":
@@ -124,7 +153,9 @@ def main() -> None:
             elif args.command == "precision":
                 result = run_natural_precision(dataset, repeats=args.repeats)
             elif args.command == "controlled-precision":
-                result = run_controlled_precision(dataset, budget=args.budget)
+                result = run_controlled_precision(
+                    dataset, budget=args.budget, precisions=args.precision or PRECISION_POINTS[::2],
+                )
             else:
                 result = run_paired_effects(
                     dataset, budget=args.budget, config=WCEP_CONFIG,
