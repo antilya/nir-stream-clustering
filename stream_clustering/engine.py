@@ -305,6 +305,19 @@ class StreamEngine:
                 if center is not None else -1.0
             )
 
+    def _review_round(self, candidates: list[int], round_index: int) -> None:
+        if not candidates:
+            return
+        ids, centers = self._centers(set(candidates))
+        for row_id in candidates:
+            target, confidence = self._best_target(row_id, ids, centers)
+            accepted_target = self._request_move(row_id, target, confidence, round_index)
+            if (target is None and accepted_target is not None and
+                    row_id in self.clusters[accepted_target].memory):
+                # New centers join the pass, existing centers stay fixed.
+                ids.append(accepted_target)
+                centers = np.vstack((centers, self.embeddings[row_id]))
+
     def _review_day(self) -> None:
         cutoff = self.day - timedelta(days=self.config.review_days - 1)
         while self._active and self.dates[self._active[0]] < cutoff:
@@ -316,19 +329,9 @@ class StreamEngine:
                 row_id for row_id in rows
                 if self.confidence[row_id] < self.config.review_threshold
             ]
-            if not candidates:
-                self._emit("review_round_end", round=round_index)
-                continue
-            ids, centers = self._centers(set(candidates))
-            for row_id in candidates:
-                target, confidence = self._best_target(row_id, ids, centers)
-                accepted_target = self._request_move(row_id, target, confidence, round_index)
-                if (target is None and accepted_target is not None and
-                        row_id in self.clusters[accepted_target].memory):
-                    # New centers join the pass, existing centers stay fixed.
-                    ids.append(accepted_target)
-                    centers = np.vstack((centers, self.embeddings[row_id]))
-            self._refresh_confidence(rows)
+            self._review_round(candidates, round_index)
+            if candidates:
+                self._refresh_confidence(rows)
             self._emit("review_round_end", round=round_index)
 
     def finish(self) -> None:

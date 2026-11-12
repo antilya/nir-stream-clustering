@@ -9,11 +9,12 @@ from .experiment import (
     run_wcep_pair,
 )
 from .exposure import summarize_exposure
+from .h5 import run_h5
 from .paired import run_paired_effects
 from .threshold import compare_wcep_thresholds
 
 __all__ = [
-    "Article", "EngineConfig", "compare_wcep_thresholds", "run_controlled_precision", "run_h2",
+    "Article", "EngineConfig", "compare_wcep_thresholds", "run_controlled_precision", "run_h2", "run_h5",
     "run_natural_precision", "run_paired_effects", "run_stream", "run_wcep", "run_wcep_pair",
     "summarize_exposure",
 ]

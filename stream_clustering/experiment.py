@@ -7,7 +7,7 @@ from itertools import chain
 from numpy.typing import ArrayLike
 
 from .analysis import compare_h2_order, summarize_h1, summarize_h2, summarize_transfer_precision
-from .data import WCEPDataset, order_rows
+from .data import WCEPArticle, WCEPDataset, order_rows
 from .engine import EngineConfig, StreamEngine
 from .evaluation import Evaluator
 from .precision import PrecisionEngine
@@ -54,10 +54,17 @@ def _execute(
             embeddings, config=config, budget=budget, delay=delay,
             evaluator=evaluator, precision=precision, phase=phase,
         )
+    return engine, _finish_stream(engine, evaluator, dataset.articles, order)
+
+
+def _finish_stream(
+    engine: StreamEngine, evaluator: Evaluator, articles: Sequence[Article | WCEPArticle],
+    order: Iterable[int],
+) -> dict:
     for row_id in order:
-        engine.arrive(row_id, dataset.articles[row_id].day)
+        engine.arrive(row_id, articles[row_id].day)
     engine.finish()
-    return engine, evaluator.result(engine)
+    return evaluator.result(engine)
 
 
 def run_stream(
@@ -96,12 +103,18 @@ def _run_wcep(
         virtual_delays=(1, 3, 10) if precision is None and delay == 0 else (),
         precision=precision, phase=phase,
     )
+    return _wcep_report(dataset, engine, result, seed=seed)
+
+
+def _wcep_report(
+    dataset: WCEPDataset, engine: StreamEngine, result: dict, *, seed: int | None = None,
+) -> dict:
     requests, accepted = engine.request_log, engine.accepted_changes
     blocked = len(requests) - len(accepted)
     report = {
         "order": "original" if seed is None else f"seed{seed}",
-        "B": budget,
-        "m": delay,
+        "B": engine.budget,
+        "m": engine.delay,
         "config": asdict(engine.config),
         "data_sha256": dataset.data_sha256,
         "embeddings_sha256": dataset.embeddings_sha256,

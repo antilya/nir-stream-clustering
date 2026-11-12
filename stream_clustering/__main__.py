@@ -17,6 +17,7 @@ from .experiment import (
     run_wcep_pair,
 )
 from .exposure import summarize_exposure
+from .h5 import run_h5
 from .paired import PAIRED_DELAYS, run_paired_effects
 from .threshold import compare_wcep_thresholds
 
@@ -88,13 +89,14 @@ def main() -> None:
     paired = commands.add_parser("paired-effects", help="Delay one transfer per replay")
     exposure = commands.add_parser("exposure", help="Measure S and W from an m=0 report")
     threshold = commands.add_parser("threshold", help="Forecast p* and compare quota boundaries")
-    for command in (load, run, pair, h2, precision, controlled, paired):
+    h5 = commands.add_parser("h5", help="Run the HRSTORY review series and memory controls")
+    for command in (load, run, pair, h2, precision, controlled, paired, h5):
         command.add_argument("--data", type=Path, required=True, help="WCEP JSON")
         command.add_argument("--embeddings", type=Path, required=True, help="Embeddings NPY")
         command.add_argument("--metadata", type=Path, help="JSON with data_sha256 and sha256")
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pair, h2, precision, controlled, paired, exposure, threshold):
+    for command in (run, pair, h2, precision, controlled, paired, exposure, threshold, h5):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
     paired.add_argument("--delay", type=int, action="append", metavar="m", help="Delay to test (default: 1, 3, 10)")
@@ -108,6 +110,10 @@ def main() -> None:
     threshold.add_argument("--exposure", type=Path, required=True, help="WCEP19 exposure JSON")
     threshold.add_argument("--source", type=Path, action="append", required=True, help="WCEP18 controlled-precision JSON")
     threshold.add_argument("--target", type=Path, action="append", required=True, help="WCEP19 controlled-precision JSON")
+    h5.add_argument(
+        "--calibration", type=Path, action="append", required=True,
+        help="WCEP18 paired-effects JSON (one per budget)",
+    )
     for command, repeats in ((h2, H2_REPEATS), (precision, 0)):
         command.add_argument("--repeats", type=int, default=repeats, help="Within-day shuffles (default: %(default)s)")
     args = parser.parse_args()
@@ -156,6 +162,8 @@ def main() -> None:
                 result = run_controlled_precision(
                     dataset, budget=args.budget, precisions=args.precision or PRECISION_POINTS[::2],
                 )
+            elif args.command == "h5":
+                result = run_h5(dataset, calibration_reports=(_read_report(path) for path in args.calibration))
             else:
                 result = run_paired_effects(
                     dataset, budget=args.budget, config=WCEP_CONFIG,
