@@ -4,7 +4,7 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .data import load_wcep
+from .data import WCEP_DATASETS, load_local_wcep, load_wcep
 from .demo import main as demo
 from .experiment import (
     H2_REPEATS,
@@ -91,9 +91,11 @@ def main() -> None:
     threshold = commands.add_parser("threshold", help="Forecast p* and compare quota boundaries")
     h5 = commands.add_parser("h5", help="Run the HRSTORY review series and memory controls")
     for command in (load, run, pair, h2, precision, controlled, paired, h5):
-        command.add_argument("--data", type=Path, required=True, help="WCEP JSON")
-        command.add_argument("--embeddings", type=Path, required=True, help="Embeddings NPY")
-        command.add_argument("--metadata", type=Path, help="JSON with data_sha256 and sha256")
+        source = command.add_mutually_exclusive_group(required=True)
+        source.add_argument("--dataset", type=str.upper, choices=WCEP_DATASETS, help="Use the local dataset")
+        source.add_argument("--data", type=Path, help="WCEP JSON (requires --embeddings)")
+        command.add_argument("--embeddings", type=Path, help="Embeddings NPY for --data")
+        command.add_argument("--metadata", type=Path, help="Optional JSON with checksums for --data")
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
     for command in (run, pair, h2, precision, controlled, paired, exposure, threshold, h5):
@@ -144,7 +146,14 @@ def main() -> None:
                 target_reports=[_read_report(path) for path in args.target],
             )
         else:
-            dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
+            if args.dataset is None:
+                if args.embeddings is None:
+                    commands.choices[args.command].error("--data requires --embeddings")
+                dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
+            else:
+                if args.embeddings is not None or args.metadata is not None:
+                    commands.choices[args.command].error("--dataset cannot be used with --embeddings or --metadata")
+                dataset = load_local_wcep(args.dataset)
             if args.command == "load":
                 rows, dimension = dataset.embeddings.shape
                 classes = len(set(dataset.labels.values()))
