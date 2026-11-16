@@ -19,6 +19,7 @@ from .experiment import (
 from .exposure import summarize_exposure
 from .h5 import run_h5
 from .paired import PAIRED_DELAYS, run_paired_effects
+from .pilot import run_pilot
 from .threshold import compare_wcep_thresholds
 
 
@@ -82,6 +83,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command")
     load = commands.add_parser("load", help="Load WCEP data")
     run = commands.add_parser("run", help="Run a WCEP experiment")
+    pilot = commands.add_parser("pilot", help="Run the full WCEP18 pilot")
     pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP")
     h2 = commands.add_parser("h2", help="Compare H1 gains across budgets")
     precision = commands.add_parser("precision", help="Measure natural transfer precision")
@@ -90,15 +92,16 @@ def main() -> None:
     exposure = commands.add_parser("exposure", help="Measure S and W from an m=0 report")
     threshold = commands.add_parser("threshold", help="Forecast p* and compare quota boundaries")
     h5 = commands.add_parser("h5", help="Run the HRSTORY review series and memory controls")
-    for command in (load, run, pair, h2, precision, controlled, paired, h5):
+    for command in (load, run, pilot, pair, h2, precision, controlled, paired, h5):
         source = command.add_mutually_exclusive_group(required=True)
-        source.add_argument("--dataset", type=str.upper, choices=WCEP_DATASETS, help="Use the local dataset")
+        datasets = ("WCEP18",) if command is pilot else WCEP_DATASETS
+        source.add_argument("--dataset", type=str.upper, choices=datasets, help="Use the local dataset")
         source.add_argument("--data", type=Path, help="WCEP JSON (requires --embeddings)")
         command.add_argument("--embeddings", type=Path, help="Embeddings NPY for --data")
         command.add_argument("--metadata", type=Path, help="Optional JSON with checksums for --data")
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pair, h2, precision, controlled, paired, exposure, threshold, h5):
+    for command in (run, pilot, pair, h2, precision, controlled, paired, exposure, threshold, h5):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
     paired.add_argument("--delay", type=int, action="append", metavar="m", help="Delay to test (default: 1, 3, 10)")
@@ -161,6 +164,8 @@ def main() -> None:
                 return
             if args.command == "run":
                 result = run_wcep(dataset, budget=args.budget, delay=args.delay)
+            elif args.command == "pilot":
+                result = run_pilot(dataset)
             elif args.command == "pair":
                 result = run_wcep_pair(dataset, budget=args.budget)
             elif args.command == "h2":
