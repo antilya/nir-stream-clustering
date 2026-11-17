@@ -142,3 +142,75 @@ def summarize_h2(orders: list[dict]) -> dict:
         "low": _summarize_orders(orders, "low", "gain", seed=20261106),
         "common_difference": _summarize_orders(orders, "common", "difference", seed=20261107),
     }
+
+
+def _gain_per_percentage_point(deltas: list[tuple[float, float]]) -> float | None:
+    precision_sum_squares = sum(dp * dp for dp, _ in deltas)
+    if not precision_sum_squares:
+        return None
+    return sum(dp * dg for dp, dg in deltas) / precision_sum_squares / 100
+
+
+def _within_budget(points: list[tuple[float | None, float | None]]) -> dict:
+    complete = [(p, g) for p, g in points if p is not None and g is not None]
+    slope = None
+    if len(complete) >= 2:
+        # Center on the first point first so identical precisions stay exactly equal.
+        first_p, first_g = complete[0]
+        shifted = [(p - first_p, g - first_g) for p, g in complete]
+        mean_p = sum(p for p, _ in shifted) / len(shifted)
+        mean_g = sum(g for _, g in shifted) / len(shifted)
+        slope = _gain_per_percentage_point([(p - mean_p, g - mean_g) for p, g in shifted])
+    return {"orders_with_data": len(complete), "gain_per_percentage_point": slope}
+
+
+def _natural_precision_relationship(orders: list[dict], *, common: bool) -> dict:
+    comparisons = [order["common"] for order in orders] if common else orders
+    points = {
+        budget: [
+            (order[budget]["m0"]["precision"], order[budget]["mean_gain"])
+            for order in comparisons
+        ]
+        for budget in ("low", "high")
+    }
+    differences = []
+    complete = []
+    for order, (p_low, g_low), (p_high, g_high) in zip(
+        orders, points["low"], points["high"], strict=True,
+    ):
+        dp = p_low - p_high if p_low is not None and p_high is not None else None
+        dg = g_low - g_high if g_low is not None and g_high is not None else None
+        differences.append({
+            "order": order["order"],
+            "seed": order["seed"],
+            "precision_low_minus_high": dp,
+            "gain_low_minus_high": dg,
+        })
+        if dp is not None and dg is not None:
+            complete.append((dp, dg))
+
+    return {
+        "paired_across_budgets": {
+            "gain_per_percentage_point": _gain_per_percentage_point(complete),
+            "orders_with_lower_gain_at_higher_precision": sum(dp * dg < 0 for dp, dg in complete),
+            "orders_with_higher_gain_at_higher_precision": sum(dp * dg > 0 for dp, dg in complete),
+            "orders_with_equal_precision": sum(dp == 0 for dp, _ in complete),
+            "orders_with_equal_gain_at_different_precision": sum(dp != 0 and dg == 0 for dp, dg in complete),
+            "orders_without_paired_data": len(orders) - len(complete),
+            "order_differences": differences,
+        },
+        "within_budgets": {budget: _within_budget(values) for budget, values in points.items()},
+    }
+
+
+def summarize_h3(orders: list[dict]) -> dict:
+    """Relate delay gain to realized transfer precision measured at m=0.
+
+    Within-order budget differences remove order-level intercepts. All slopes are
+    descriptive because repeat orders contain the same articles and classes.
+    """
+    return {
+        "precision_delay": 0,
+        "all_classes": _natural_precision_relationship(orders, common=False),
+        "common_classes": _natural_precision_relationship(orders, common=True),
+    }

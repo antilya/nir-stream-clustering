@@ -85,7 +85,7 @@ def main() -> None:
     run = commands.add_parser("run", help="Run a WCEP experiment")
     pilot = commands.add_parser("pilot", help="Run the full WCEP18 pilot")
     pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP")
-    h2 = commands.add_parser("h2", help="Compare H1 gains across budgets")
+    h2 = commands.add_parser("h2", help="Measure natural delay gains and transfer precision (H1–H3)")
     precision = commands.add_parser("precision", help="Measure natural transfer precision")
     controlled = commands.add_parser("controlled-precision", help="Run controlled precision series")
     paired = commands.add_parser("paired-effects", help="Delay one transfer per replay")
