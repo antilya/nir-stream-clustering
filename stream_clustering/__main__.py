@@ -1,11 +1,14 @@
 import json
 from argparse import ArgumentParser, ArgumentTypeError
+from collections import defaultdict
 from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .data import WCEP_DATASETS, load_local_wcep, load_wcep
 from .demo import main as demo
+from .diagnostic_effects import summarize_single_effects
+from .diagnostic_windows import compare_exposure_runs
 from .experiment import (
     H2_REPEATS,
     PRECISION_POINTS,
@@ -16,11 +19,13 @@ from .experiment import (
     run_wcep,
     run_wcep_pair,
 )
-from .exposure import summarize_exposure
+from .exposure import summarize_exposure_series
 from .h5 import run_h5
+from .joint import run_joint_effects
 from .paired import PAIRED_DELAYS, run_paired_effects
 from .pilot import run_pilot
 from .threshold import compare_wcep_thresholds
+from .threshold_inference import H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED
 
 
 def _budget(value: str) -> int | None:
@@ -72,10 +77,36 @@ def _saved_exposure(path: Path) -> dict:
             **{key: baseline[key] for key in ("order", "B", "config", "data_sha256", "embeddings_sha256")},
             "classes": len(classes),
             "end_time": result["end_time"],
-            "exposure": {str(m): summarize_exposure(result, delay=m, classes=classes) for m in delays},
+            **summarize_exposure_series(result, classes=classes),
         }
     except (KeyError, TypeError) as error:
         raise ValueError("invalid baseline report") from error
+
+
+def _saved_model_diagnostics(args) -> dict:
+    windows = []
+    try:
+        if args.pilot:
+            groups = defaultdict(list)
+            for run in _read_report(args.pilot)["runs"].values():
+                groups[run["order"], run["B"]].append(run)
+            if not groups:
+                raise ValueError("pilot contains no runs")
+            for runs in groups.values():
+                baselines = [run for run in runs if run["m"] == 0]
+                if len(baselines) != 1:
+                    raise ValueError("each pilot order and budget requires exactly one m=0 run")
+                windows.append(compare_exposure_runs(baselines[0], (run for run in runs if run["m"] != 0)))
+        elif args.baseline:
+            windows.append(compare_exposure_runs(
+                _read_report(args.baseline), (_read_report(path) for path in args.delayed),
+            ))
+    except (AttributeError, KeyError, TypeError) as error:
+        raise ValueError("invalid WCEP run or pilot report") from error
+    return {
+        "exposure": windows,
+        "single_effects": [summarize_single_effects(_read_report(path)) for path in args.single_effects],
+    }
 
 
 def main() -> None:
@@ -90,9 +121,11 @@ def main() -> None:
     controlled = commands.add_parser("controlled-precision", help="Run controlled precision series")
     paired = commands.add_parser("paired-effects", help="Delay one transfer per replay")
     exposure = commands.add_parser("exposure", help="Measure S and W from an m=0 report")
-    threshold = commands.add_parser("threshold", help="Forecast p* and compare quota boundaries")
+    diagnostics = commands.add_parser("model-diagnostics", help="Compare S and W and diagnose singleton effects")
+    joint = commands.add_parser("joint-effects", help="Compare joint delays with the sum of singleton effects")
+    threshold = commands.add_parser("threshold", help="Compare the forecast and measured thresholds with a block bootstrap (H4)")
     h5 = commands.add_parser("h5", help="Run the HRSTORY review series and memory controls")
-    for command in (load, run, pilot, pair, h2, precision, controlled, paired, h5):
+    for command in (load, run, pilot, pair, h2, precision, controlled, paired, joint, h5):
         source = command.add_mutually_exclusive_group(required=True)
         datasets = ("WCEP18",) if command is pilot else WCEP_DATASETS
         source.add_argument("--dataset", type=str.upper, choices=datasets, help="Use the local dataset")
@@ -101,12 +134,21 @@ def main() -> None:
         command.add_argument("--metadata", type=Path, help="Optional JSON with checksums for --data")
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pilot, pair, h2, precision, controlled, paired, exposure, threshold, h5):
+    for command in (run, pilot, pair, h2, precision, controlled, paired, exposure, diagnostics, joint, threshold, h5):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
     paired.add_argument("--delay", type=int, action="append", metavar="m", help="Delay to test (default: 1, 3, 10)")
     paired.add_argument("--move-index", type=int, action="append", help="Replay only this accepted move (repeatable)")
     exposure.add_argument("--baseline", type=Path, required=True, help="Saved m=0 run JSON")
+    window_source = diagnostics.add_mutually_exclusive_group()
+    window_source.add_argument("--pilot", type=Path, help="Saved WCEP18 pilot JSON")
+    window_source.add_argument("--baseline", type=Path, help="Saved m=0 run JSON (requires --delayed)")
+    diagnostics.add_argument("--delayed", type=Path, action="append", help="Matching delayed run JSON (repeatable)")
+    diagnostics.add_argument("--single-effects", type=Path, action="append", default=[], help="Saved paired-effects JSON")
+    joint.add_argument("--single-effects", type=Path, required=True, help="Saved paired-effects JSON for this budget")
+    joint.add_argument("--pair", type=int, nargs=2, action="append", required=True, metavar=("A", "B"),
+                       help="Two baseline move indices from paired-effects (repeatable)")
+    joint.add_argument("--delay", type=int, default=1, metavar="m", help="Delay for both transfers (default: 1)")
     controlled.add_argument(
         "--precision", type=_quota, choices=PRECISION_POINTS, action="append", metavar="p",
         help="Nominal quota (repeatable, default: 0, 1/2, 1)",
@@ -115,6 +157,11 @@ def main() -> None:
     threshold.add_argument("--exposure", type=Path, required=True, help="WCEP19 exposure JSON")
     threshold.add_argument("--source", type=Path, action="append", required=True, help="WCEP18 controlled-precision JSON")
     threshold.add_argument("--target", type=Path, action="append", required=True, help="WCEP19 controlled-precision JSON")
+    threshold.add_argument("--block-days", type=int, default=H4_BLOCK_DAYS,
+                           help="Calendar days per bootstrap block (default: %(default)s)")
+    threshold.add_argument("--replicates", type=int, default=H4_REPLICATES,
+                           help="Bootstrap repetitions (default: %(default)s)")
+    threshold.add_argument("--seed", type=int, default=H4_SEED, help="Bootstrap seed (default: %(default)s)")
     h5.add_argument(
         "--calibration", type=Path, action="append", required=True,
         help="WCEP18 paired-effects JSON (one per budget)",
@@ -136,17 +183,27 @@ def main() -> None:
             paired.error("m must be positive")
         if args.move_index and any(index < 0 for index in args.move_index):
             paired.error("move index must be nonnegative")
+    if args.command == "model-diagnostics":
+        if bool(args.baseline) != bool(args.delayed):
+            diagnostics.error("--baseline and --delayed must be provided together")
+        if not (args.pilot or args.baseline or args.single_effects):
+            diagnostics.error("provide --pilot, --baseline with --delayed, or --single-effects")
+    if args.command == "joint-effects" and args.delay < 1:
+        joint.error("m must be positive")
     if args.command != "load" and (args.output.exists() or args.output.is_symlink()):
         commands.choices[args.command].error(f"output already exists: {args.output}")
 
     try:
         if args.command == "exposure":
             result = _saved_exposure(args.baseline)
+        elif args.command == "model-diagnostics":
+            result = _saved_model_diagnostics(args)
         elif args.command == "threshold":
             result = compare_wcep_thresholds(
                 _read_report(args.calibration), _read_report(args.exposure),
                 source_reports=[_read_report(path) for path in args.source],
                 target_reports=[_read_report(path) for path in args.target],
+                block_days=args.block_days, replicates=args.replicates, seed=args.seed,
             )
         else:
             if args.dataset is None:
@@ -175,6 +232,10 @@ def main() -> None:
             elif args.command == "controlled-precision":
                 result = run_controlled_precision(
                     dataset, budget=args.budget, precisions=args.precision or PRECISION_POINTS[::2],
+                )
+            elif args.command == "joint-effects":
+                result = run_joint_effects(
+                    dataset, single_effects=_read_report(args.single_effects), pairs=args.pair, delay=args.delay,
                 )
             elif args.command == "h5":
                 result = run_h5(dataset, calibration_reports=(_read_report(path) for path in args.calibration))

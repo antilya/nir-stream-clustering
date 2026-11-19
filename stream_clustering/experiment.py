@@ -289,6 +289,24 @@ def _controlled_summary(run: dict) -> dict:
     }
 
 
+CONTROLLED_DAILY_FIELDS = ("classes", "gain_sum", "m0_correct", "m0_error", "m1_correct", "m1_error")
+
+
+def _add_controlled_days(daily: dict, m0: dict, m1: dict, gains: list[dict]) -> None:
+    first_days = {row["class_id"]: row["first_day"] for row in m0["result"]["classes"]}
+    for gain in gains:
+        day = daily.setdefault(first_days[gain["class_id"]], dict.fromkeys(CONTROLLED_DAILY_FIELDS, 0))
+        day["classes"] += 1
+        day["gain_sum"] += gain["gain"]
+
+    for arm, run in (("m0", m0), ("m1", m1)):
+        for row in run["result"]["transfers"]:
+            if row["eligible"] and row["class_id"] in first_days and (row["correct"] or row["error"]):
+                category = "correct" if row["correct"] else "error"
+                day = daily.setdefault(row["day"], dict.fromkeys(CONTROLLED_DAILY_FIELDS, 0))
+                day[f"{arm}_{category}"] += 1
+
+
 def run_controlled_precision(
     dataset: WCEPDataset,
     *,
@@ -302,7 +320,7 @@ def run_controlled_precision(
 
     points = []
     for precision in sorted(set(precisions)):
-        phases = []
+        phases, daily = [], {}
         total_gain = 0
         for phase in range(precision.denominator):
             m0, m1 = (
@@ -311,6 +329,7 @@ def run_controlled_precision(
                 for delay in (0, 1)
             )
             gains = _class_gains(m0, m1)
+            _add_controlled_days(daily, m0, m1, gains)
             phase_gain = sum(row["gain"] for row in gains)
             total_gain += phase_gain
             phases.append({
@@ -325,6 +344,7 @@ def run_controlled_precision(
             "nominal_precision": list(precision.as_integer_ratio()),
             "mean_gain": total_gain / (len(phases) * class_count) if class_count else None,
             "phases": phases,
+            "temporal": daily,
         })
     return {
         "B": budget,
@@ -333,5 +353,7 @@ def run_controlled_precision(
         "config": asdict(config),
         "data_sha256": dataset.data_sha256,
         "embeddings_sha256": dataset.embeddings_sha256,
+        "start_day": dataset.articles[dataset.order[0]].day.isoformat() if dataset.order else None,
+        "end_day": dataset.articles[dataset.order[-1]].day.isoformat() if dataset.order else None,
         "points": points,
     }
