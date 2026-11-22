@@ -262,6 +262,8 @@ def run_paired_effects(
         "config": asdict(baseline.config),
         "data_sha256": dataset.data_sha256,
         "embeddings_sha256": dataset.embeddings_sha256,
+        "start_day": days[0][0].isoformat() if days else None,
+        "end_day": days[-1][0].isoformat() if days else None,
         "delays": list(delays),
         "case_count": len(branches) // len(delays),
         "branch_count": len(branches),

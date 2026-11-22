@@ -1,22 +1,53 @@
-def exposure_window(transfer: dict, *, delay: int, end_time: int) -> int:
+def _observed_window(
+    transfer: dict, *, admission_time: int | None, end_time: int,
+) -> tuple[int, bool]:
     endpoints = (
         transfer["cancel_time"],
         transfer["discovery_time"],
         transfer["memory_expiry_time"],
-        transfer["virtual_delay_times"][str(delay)],
+        admission_time,
     )
-    stop = end_time
-    for time in endpoints:
-        if time is not None and time < stop:
-            stop = time
-    duration = stop - transfer["start"]
+    observed = [time for time in endpoints if time is not None and time <= end_time]
+    duration = min(observed, default=end_time) - transfer["start"]
     if duration < 0:
         raise ValueError("window ends before transfer")
+    return duration, not observed
+
+
+def exposure_window(transfer: dict, *, delay: int, end_time: int) -> int:
+    duration, _ = _observed_window(
+        transfer, admission_time=transfer["virtual_delay_times"][str(delay)], end_time=end_time,
+    )
     return duration
 
 
 def summarize_exposure(
     result: dict, *, delay: int, classes: set[str] | None = None,
+) -> dict:
+    return _summarize_exposure(result, delay=delay, classes=classes, daily=None)
+
+
+def summarize_exposure_series(result: dict, *, classes: set[str] | None = None) -> dict:
+    """Summarize each virtual delay and retain sums and counts by transfer day."""
+    days = [row["day"] for row in result["days"]]
+    if not days:
+        raise ValueError("exposure series requires a nonempty stream calendar")
+
+    exposure, temporal = {}, {}
+    for delay in result["virtual_delays"]:
+        daily = {}
+        exposure[str(delay)] = _summarize_exposure(result, delay=delay, classes=classes, daily=daily)
+        temporal[str(delay)] = daily
+    return {
+        "start_day": min(days),
+        "end_day": max(days),
+        "exposure": exposure,
+        "temporal": temporal,
+    }
+
+
+def _summarize_exposure(
+    result: dict, *, delay: int, classes: set[str] | None, daily: dict[str, dict[str, int]] | None,
 ) -> dict:
     if type(delay) is not int or delay not in result["virtual_delays"]:
         raise ValueError("delay was not tracked in the baseline")
@@ -38,6 +69,12 @@ def summarize_exposure(
         counts[category] += 1
         durations[category] += duration
         zeros[category] += duration == 0
+        if daily is not None:
+            day = daily.setdefault(transfer["day"], {
+                "error": 0, "correct": 0, "error_window_sum": 0, "correct_window_sum": 0,
+            })
+            day[category] += 1
+            day[f"{category}_window_sum"] += duration
 
     errors, correct = counts["error"], counts["correct"]
     clear = errors + correct
