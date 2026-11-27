@@ -5,10 +5,11 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .data import WCEP_DATASETS, load_local_wcep, load_wcep
+from .data import WCEP_DATASETS, WCEP_PRIMARY_ENCODER, load_local_wcep, load_wcep, local_wcep_paths
 from .demo import main as demo
 from .diagnostic_effects import summarize_single_effects
 from .diagnostic_windows import compare_exposure_runs
+from .embeddings import WCEP_ENCODERS, encode_wcep
 from .experiment import (
     H2_REPEATS,
     PRECISION_POINTS,
@@ -21,9 +22,17 @@ from .experiment import (
 )
 from .exposure import summarize_exposure_series
 from .h5 import run_h5
+from .injection import (
+    INJECTION_ARTICLES,
+    INJECTION_CLASSES,
+    INJECTION_SCHEDULES,
+    INJECTION_SEED,
+    prepare_injected_wcep,
+)
 from .joint import run_joint_effects
 from .paired import PAIRED_DELAYS, run_paired_effects
 from .pilot import run_pilot
+from .robustness import ROBUSTNESS_BUDGETS, ROBUSTNESS_DELAYS, ROBUSTNESS_REPEATS, run_robustness
 from .threshold import compare_wcep_thresholds
 from .threshold_inference import H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED
 
@@ -63,6 +72,68 @@ def _save(output: Path, result: dict) -> None:
 def _read_report(path: Path) -> dict:
     with path.open(encoding="utf-8") as stream:
         return json.load(stream)
+
+
+def _saved_injection(path: Path, data_hash: str) -> tuple[dict | None, tuple[str, ...]]:
+    sidecar = path.with_suffix(".scenario.json")
+    if not sidecar.is_file():
+        return None, ()
+    scenario = _read_report(sidecar)
+    try:
+        labels = tuple(row["class_id"] for row in scenario["classes"])
+        if (
+            not labels or any(not isinstance(label, str) for label in labels)
+            or len(set(labels)) != len(labels) or scenario["data_sha256"] != data_hash
+        ):
+            raise ValueError("scenario does not match the WCEP stream")
+    except (KeyError, TypeError) as error:
+        raise ValueError("invalid WCEP injection scenario") from error
+    return scenario, labels
+
+
+def _encode(args, command) -> Path:
+    output = args.output
+    if args.dataset is None:
+        data_path = args.data
+        if output is None:
+            command.error("--data requires --output")
+    else:
+        data_path, standard_output = local_wcep_paths(args.dataset, encoder=args.encoder)
+        if output is None and args.encoder == WCEP_PRIMARY_ENCODER:
+            command.error("provide a new --output path to regenerate the pinned encoder's embeddings")
+        output = output or standard_output
+    encode_wcep(data_path, output, encoder=args.encoder, device=args.device, cache_dir=args.cache_dir)
+    return output
+
+
+def _inject(args, command) -> Path | None:
+    output_embeddings = args.output_embeddings
+    local_datasets = None
+    if args.dataset is None:
+        if args.donor_data is None:
+            command.error("--data requires --donor-data")
+        if args.encoder is not None:
+            command.error("--encoder requires --dataset")
+        background_path, donor_path = args.data, args.donor_data
+        background_embeddings, donor_embeddings = args.embeddings, args.donor_embeddings
+        if bool(background_embeddings) != bool(donor_embeddings) or (output_embeddings and not background_embeddings):
+            command.error("provide both --embeddings and --donor-embeddings to copy vectors")
+    else:
+        if args.donor_data or args.embeddings or args.donor_embeddings:
+            command.error("--dataset uses the other local WCEP corpus as donor")
+        donor = next(name for name in WCEP_DATASETS if name != args.dataset)
+        local_datasets = (args.dataset, donor)
+        background_path, background_embeddings = local_wcep_paths(args.dataset, encoder=args.encoder)
+        donor_path, donor_embeddings = local_wcep_paths(donor, encoder=args.encoder)
+    if background_embeddings is not None and output_embeddings is None:
+        output_embeddings = args.output.with_suffix(".embeddings.npy")
+    prepare_injected_wcep(
+        background_path, donor_path, schedule=args.schedule, output=args.output,
+        seed=args.seed, class_count=args.classes, articles_per_class=args.articles_per_class,
+        background_embeddings=background_embeddings, donor_embeddings=donor_embeddings,
+        output_embeddings=output_embeddings, local_datasets=local_datasets, encoder=args.encoder,
+    )
+    return output_embeddings
 
 
 def _saved_exposure(path: Path) -> dict:
@@ -115,6 +186,9 @@ def main() -> None:
     load = commands.add_parser("load", help="Load WCEP data")
     run = commands.add_parser("run", help="Run a WCEP experiment")
     pilot = commands.add_parser("pilot", help="Run the full WCEP18 pilot")
+    robustness = commands.add_parser("robustness", help="Run the WCEP budget and delay grid")
+    encode = commands.add_parser("encode", help="Prepare WCEP embeddings with a selected encoder")
+    inject = commands.add_parser("inject-wcep", help="Prepare a WCEP stream with rescheduled donor classes")
     pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP")
     h2 = commands.add_parser("h2", help="Measure natural delay gains and transfer precision (H1–H3)")
     precision = commands.add_parser("precision", help="Measure natural transfer precision")
@@ -125,17 +199,42 @@ def main() -> None:
     joint = commands.add_parser("joint-effects", help="Compare joint delays with the sum of singleton effects")
     threshold = commands.add_parser("threshold", help="Compare the forecast and measured thresholds with a block bootstrap (H4)")
     h5 = commands.add_parser("h5", help="Run the HRSTORY review series and memory controls")
-    for command in (load, run, pilot, pair, h2, precision, controlled, paired, joint, h5):
+    for command in (load, run, pilot, robustness, pair, h2, precision, controlled, paired, joint, h5):
         source = command.add_mutually_exclusive_group(required=True)
         datasets = ("WCEP18",) if command is pilot else WCEP_DATASETS
         source.add_argument("--dataset", type=str.upper, choices=datasets, help="Use the local dataset")
         source.add_argument("--data", type=Path, help="WCEP JSON (requires --embeddings)")
         command.add_argument("--embeddings", type=Path, help="Embeddings NPY for --data")
         command.add_argument("--metadata", type=Path, help="Optional JSON with checksums for --data")
+        if command is not pilot:
+            command.add_argument("--encoder", choices=WCEP_ENCODERS,
+                                 help="Select a local encoder or verify the encoder for --data")
+    for command in (encode, inject):
+        source = command.add_mutually_exclusive_group(required=True)
+        source.add_argument("--dataset", type=str.upper, choices=WCEP_DATASETS, help="Use the local dataset")
+        source.add_argument("--data", type=Path, help="WCEP JSON")
+    encode.add_argument("--encoder", choices=WCEP_ENCODERS, required=True)
+    encode.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
+    encode.add_argument("--cache-dir", type=Path, help="Model cache directory")
+    encode.add_argument("--output", type=Path, help="New embeddings NPY")
+    inject.add_argument("--schedule", choices=INJECTION_SCHEDULES, required=True)
+    inject.add_argument("--donor-data", type=Path, help="Donor JSON for --data")
+    inject.add_argument("--encoder", choices=WCEP_ENCODERS, help="Encoder for local embeddings")
+    inject.add_argument("--embeddings", type=Path, help="Background embeddings NPY for --data")
+    inject.add_argument("--donor-embeddings", type=Path, help="Donor embeddings NPY for --data")
+    inject.add_argument("--output-embeddings", type=Path, help="New embeddings NPY")
+    inject.add_argument("--seed", type=int, default=INJECTION_SEED)
+    inject.add_argument("--classes", type=int, default=INJECTION_CLASSES, help="Number of donor classes")
+    inject.add_argument("--articles-per-class", type=int, default=INJECTION_ARTICLES)
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pilot, pair, h2, precision, controlled, paired, exposure, diagnostics, joint, threshold, h5):
+    for command in (run, pilot, robustness, inject, pair, h2, precision, controlled, paired,
+                    exposure, diagnostics, joint, threshold, h5):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
+    robustness.add_argument("--budget", type=_budget, action="append", metavar="B",
+                            help="Budget (repeatable, default: unlimited, 5, 11, 20, 40)")
+    robustness.add_argument("--delay", type=int, action="append", metavar="m",
+                            help="Memory admission delay (repeatable, default: 0, 1, 3, 10)")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
     paired.add_argument("--delay", type=int, action="append", metavar="m", help="Delay to test (default: 1, 3, 10)")
     paired.add_argument("--move-index", type=int, action="append", help="Replay only this accepted move (repeatable)")
@@ -166,7 +265,7 @@ def main() -> None:
         "--calibration", type=Path, action="append", required=True,
         help="WCEP18 paired-effects JSON (one per budget)",
     )
-    for command, repeats in ((h2, H2_REPEATS), (precision, 0)):
+    for command, repeats in ((h2, H2_REPEATS), (precision, 0), (robustness, ROBUSTNESS_REPEATS)):
         command.add_argument("--repeats", type=int, default=repeats, help="Within-day shuffles (default: %(default)s)")
     args = parser.parse_args()
 
@@ -176,7 +275,7 @@ def main() -> None:
 
     if args.command == "run" and args.delay < 0:
         run.error("m must be nonnegative")
-    if args.command in ("h2", "precision") and args.repeats < 0:
+    if args.command in ("h2", "precision", "robustness") and args.repeats < 0:
         commands.choices[args.command].error("repeats must be a nonnegative integer")
     if args.command == "paired-effects":
         if args.delay and any(delay < 1 for delay in args.delay):
@@ -190,10 +289,18 @@ def main() -> None:
             diagnostics.error("provide --pilot, --baseline with --delayed, or --single-effects")
     if args.command == "joint-effects" and args.delay < 1:
         joint.error("m must be positive")
-    if args.command != "load" and (args.output.exists() or args.output.is_symlink()):
+    output = getattr(args, "output", None)
+    if output is not None and (output.exists() or output.is_symlink()):
         commands.choices[args.command].error(f"output already exists: {args.output}")
 
     try:
+        if args.command == "encode":
+            print(f"Saved {_encode(args, encode)}")
+            return
+        if args.command == "inject-wcep":
+            embeddings = _inject(args, inject)
+            print(f"Saved {args.output}" + (f" and {embeddings}" if embeddings is not None else ""))
+            return
         if args.command == "exposure":
             result = _saved_exposure(args.baseline)
         elif args.command == "model-diagnostics":
@@ -206,14 +313,15 @@ def main() -> None:
                 block_days=args.block_days, replicates=args.replicates, seed=args.seed,
             )
         else:
+            encoder = getattr(args, "encoder", None)
             if args.dataset is None:
                 if args.embeddings is None:
                     commands.choices[args.command].error("--data requires --embeddings")
-                dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata)
+                dataset = load_wcep(args.data, args.embeddings, metadata_path=args.metadata, encoder=encoder)
             else:
                 if args.embeddings is not None or args.metadata is not None:
                     commands.choices[args.command].error("--dataset cannot be used with --embeddings or --metadata")
-                dataset = load_local_wcep(args.dataset)
+                dataset = load_local_wcep(args.dataset, encoder=encoder)
             if args.command == "load":
                 rows, dimension = dataset.embeddings.shape
                 classes = len(set(dataset.labels.values()))
@@ -223,6 +331,15 @@ def main() -> None:
                 result = run_wcep(dataset, budget=args.budget, delay=args.delay)
             elif args.command == "pilot":
                 result = run_pilot(dataset)
+            elif args.command == "robustness":
+                data_path = args.data if args.dataset is None else local_wcep_paths(args.dataset)[0]
+                scenario, injected = _saved_injection(data_path, dataset.data_sha256)
+                result = run_robustness(
+                    dataset, budgets=args.budget or ROBUSTNESS_BUDGETS,
+                    delays=args.delay or ROBUSTNESS_DELAYS, repeats=args.repeats, injected_classes=injected,
+                )
+                if scenario is not None:
+                    result["scenario"] = scenario
             elif args.command == "pair":
                 result = run_wcep_pair(dataset, budget=args.budget)
             elif args.command == "h2":

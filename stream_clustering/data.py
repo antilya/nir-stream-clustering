@@ -23,6 +23,7 @@ _WCEP_LOCAL_INPUTS = {
     ),
 }
 WCEP_DATASETS = tuple(_WCEP_LOCAL_INPUTS)
+WCEP_PRIMARY_ENCODER = "all-roberta-large-v1"
 _WCEP_EMBEDDING_HASHES = {
     data_hash: embeddings_hash for _, data_hash, embeddings_hash in _WCEP_LOCAL_INPUTS.values()
 }
@@ -44,9 +45,12 @@ class WCEPDataset:
     embeddings: np.ndarray
     data_sha256: str | None = None
     embeddings_sha256: str | None = None
+    encoder: str | None = None
 
 
-def order_rows(dataset: WCEPDataset, seed: int | None = None) -> list[int]:
+def order_rows(
+    dataset: WCEPDataset, seed: int | None = None, *, fixed_rows: frozenset[int] = frozenset(),
+) -> list[int]:
     if seed is None:
         return dataset.order
 
@@ -54,8 +58,16 @@ def order_rows(dataset: WCEPDataset, seed: int | None = None) -> list[int]:
     order = []
     for _, group in groupby(dataset.order, key=lambda row_id: dataset.articles[row_id].day):
         rows = list(group)
-        rng.shuffle(rows)
-        order.extend(rows)
+        if fixed_rows:
+            # Coupling the shuffle on background alone keeps it identical across injection schedules.
+            movable = [row for row in rows if row not in fixed_rows]
+            if movable:
+                rng.shuffle(movable)
+            shuffled = iter(movable)
+            order.extend(row if row in fixed_rows else next(shuffled) for row in rows)
+        else:
+            rng.shuffle(rows)
+            order.extend(rows)
     return order
 
 
@@ -108,9 +120,9 @@ def _read_articles(raw: dict) -> tuple[list[WCEPArticle], dict[int, str], frozen
     return articles, labels, flagged
 
 
-def _expected_embedding_hash(
+def _embedding_metadata(
     data_hash: str, embeddings_path: Path, metadata_path: Path | None,
-) -> str:
+) -> tuple[str, str | None]:
     if metadata_path is None:
         sidecar = embeddings_path.with_suffix(".json")
         if sidecar.is_file():
@@ -120,7 +132,7 @@ def _expected_embedding_hash(
         pinned_hash = _WCEP_EMBEDDING_HASHES.get(data_hash)
         if pinned_hash is None:
             raise ValueError("embedding metadata is required")
-        return pinned_hash
+        return pinned_hash, WCEP_PRIMARY_ENCODER
 
     metadata = json.loads(metadata_path.read_bytes())
     if not isinstance(metadata, dict) or metadata.get("data_sha256") != data_hash:
@@ -128,7 +140,10 @@ def _expected_embedding_hash(
     expected = metadata.get("sha256")
     if not isinstance(expected, str):
         raise ValueError("embedding checksum mismatch")
-    return expected
+    encoder = metadata.get("encoder")
+    if isinstance(encoder, dict):
+        encoder = encoder.get("key") or encoder.get("name")
+    return expected, encoder.rsplit("/", 1)[-1] if isinstance(encoder, str) and encoder else None
 
 
 def _file_sha256(path: Path) -> str:
@@ -144,19 +159,26 @@ def _load_wcep(
     embeddings_path: Path,
     *,
     metadata_path: Path | None = None,
-    expected_hashes: tuple[str, str] | None = None,
+    expected_data_hash: str | None = None,
+    pinned_embeddings_hash: str | None = None,
+    encoder: str | None = None,
 ) -> WCEPDataset:
     data = data_path.read_bytes()
     data_hash = hashlib.sha256(data).hexdigest()
-    if expected_hashes is None:
-        expected_embeddings_hash = _expected_embedding_hash(data_hash, embeddings_path, metadata_path)
+    if expected_data_hash is not None and data_hash != expected_data_hash:
+        raise ValueError(f"data checksum mismatch: {data_path}")
+    if pinned_embeddings_hash is None:
+        expected_embeddings_hash, loaded_encoder = _embedding_metadata(data_hash, embeddings_path, metadata_path)
     else:
-        expected_data_hash, expected_embeddings_hash = expected_hashes
-        if data_hash != expected_data_hash:
-            raise ValueError(f"data checksum mismatch: {data_path}")
+        expected_embeddings_hash, loaded_encoder = pinned_embeddings_hash, WCEP_PRIMARY_ENCODER
     embeddings_hash = _file_sha256(embeddings_path)
     if embeddings_hash != expected_embeddings_hash:
         raise ValueError(f"embedding checksum mismatch: {embeddings_path}")
+    pinned = pinned_embeddings_hash is not None or _WCEP_EMBEDDING_HASHES.get(data_hash) == embeddings_hash
+    if pinned:
+        loaded_encoder = WCEP_PRIMARY_ENCODER
+    if encoder is not None and encoder != loaded_encoder:
+        raise ValueError(f"embeddings do not match encoder {encoder}: {embeddings_path}")
 
     articles, labels, flagged = _read_articles(json.loads(data))
     del data
@@ -165,31 +187,46 @@ def _load_wcep(
         raise ValueError("invalid embedding shape")
     if embeddings.dtype.kind != "f":
         raise ValueError("embeddings must have a float dtype")
-    pinned = expected_hashes is not None or _WCEP_EMBEDDING_HASHES.get(data_hash) == embeddings_hash
     if not pinned and (
         not np.isfinite(embeddings).all() or not embeddings.any(axis=1).all()
     ):
         raise ValueError("embeddings must be finite and nonzero")
     order = [article.row_id for article in sorted(articles, key=lambda article: article.day)]
-    return WCEPDataset(articles, labels, flagged, order, embeddings, data_hash, embeddings_hash)
+    return WCEPDataset(articles, labels, flagged, order, embeddings, data_hash, embeddings_hash, loaded_encoder)
 
 
 def load_wcep(
     data_path: str | Path, embeddings_path: str | Path, *, metadata_path: str | Path | None = None,
+    encoder: str | None = None,
 ) -> WCEPDataset:
     return _load_wcep(
         Path(data_path), Path(embeddings_path),
         metadata_path=Path(metadata_path) if metadata_path is not None else None,
+        encoder=encoder,
     )
 
 
-def load_local_wcep(name: str) -> WCEPDataset:
+def local_wcep_paths(name: str, *, encoder: str | None = None) -> tuple[Path, Path]:
     name = name.upper()
     try:
-        data_file, data_hash, embeddings_hash = _WCEP_LOCAL_INPUTS[name]
+        data_file = _WCEP_LOCAL_INPUTS[name][0]
     except KeyError as error:
         raise ValueError(f"unknown dataset: {name}") from error
+    if encoder is None or encoder == WCEP_PRIMARY_ENCODER:
+        embeddings_file = f"{name}_embeddings.npy"
+    else:
+        if not all(part.isalnum() for part in encoder.split("-")):
+            raise ValueError(f"invalid encoder name: {encoder}")
+        embeddings_file = f"{name}_{encoder}_embeddings.npy"
+    return _LOCAL_DATA / data_file, _LOCAL_DATA / embeddings_file
+
+
+def load_local_wcep(name: str, *, encoder: str | None = None) -> WCEPDataset:
+    data_path, embeddings_path = local_wcep_paths(name, encoder=encoder)
+    _, data_hash, embeddings_hash = _WCEP_LOCAL_INPUTS[name.upper()]
     return _load_wcep(
-        _LOCAL_DATA / data_file, _LOCAL_DATA / f"{name}_embeddings.npy",
-        expected_hashes=(data_hash, embeddings_hash),
+        data_path, embeddings_path,
+        expected_data_hash=data_hash,
+        pinned_embeddings_hash=embeddings_hash if encoder in (None, WCEP_PRIMARY_ENCODER) else None,
+        encoder=encoder,
     )
