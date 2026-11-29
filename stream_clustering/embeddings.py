@@ -92,7 +92,7 @@ def encode_wcep(
         import torch
         from sentence_transformers import SentenceTransformer
     except ImportError as error:
-        raise ValueError("encoding requires the packages in requirements-encoding.txt") from error
+        raise ValueError("encoding requires the packages in requirements.txt") from error
 
     try:
         backend = torch.device(device).type

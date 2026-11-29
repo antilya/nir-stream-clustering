@@ -10,12 +10,11 @@ from .diagnostic_effects import summarize_single_effects
 from .diagnostic_windows import compare_exposure_runs
 from .embeddings import WCEP_ENCODERS, encode_wcep
 from .experiment import (
-    H2_REPEATS,
+    H1_H3_REPEATS,
     PRECISION_POINTS,
     WCEP_CONFIG,
     run_controlled_precision,
-    run_h2,
-    run_natural_precision,
+    run_h1_h3,
     run_wcep,
     run_wcep_pair,
 )
@@ -188,17 +187,16 @@ def main() -> None:
     robustness = commands.add_parser("robustness", help="Run the WCEP budget and delay grid")
     encode = commands.add_parser("encode", help="Prepare WCEP embeddings with a selected encoder")
     inject = commands.add_parser("inject-wcep", help="Prepare a WCEP stream with rescheduled donor classes")
-    pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP")
-    h2 = commands.add_parser("h2", help="Measure natural delay gains and transfer precision (H1–H3)")
-    precision = commands.add_parser("precision", help="Measure natural transfer precision")
+    pair = commands.add_parser("pair", help="Compare m=0 and m=1 on WCEP at one budget")
+    h1_h3 = commands.add_parser("h1-h3", help="Measure natural delay gains and transfer precision (H1–H3)")
     controlled = commands.add_parser("controlled-precision", help="Run controlled precision series")
-    paired = commands.add_parser("paired-effects", help="Delay one transfer per replay")
+    paired = commands.add_parser("paired-effects", help="Replay WCEP with one delayed transfer at a time")
     exposure = commands.add_parser("exposure", help="Measure S and W from an m=0 report")
     diagnostics = commands.add_parser("model-diagnostics", help="Compare S and W and diagnose singleton effects")
     joint = commands.add_parser("joint-effects", help="Compare joint delays with the sum of singleton effects")
     threshold = commands.add_parser("threshold", help="Compare the forecast and measured thresholds with a block bootstrap (H4)")
     h5 = commands.add_parser("h5", help="Run the HRSTORY review series and memory controls")
-    for command in (load, run, pilot, robustness, pair, h2, precision, controlled, paired, joint, h5):
+    for command in (load, run, pilot, robustness, pair, h1_h3, controlled, paired, joint, h5):
         source = command.add_mutually_exclusive_group(required=True)
         datasets = ("WCEP18",) if command is pilot else WCEP_DATASETS
         source.add_argument("--dataset", type=str.upper, choices=datasets, help="Use the local dataset")
@@ -227,11 +225,12 @@ def main() -> None:
     inject.add_argument("--articles-per-class", type=int, default=INJECTION_ARTICLES)
     for command in (run, pair, controlled, paired):
         command.add_argument("--budget", type=_budget, required=True, metavar="B", help="Budget or unlimited")
-    for command in (run, pilot, robustness, inject, pair, h2, precision, controlled, paired,
+    for command in (run, pilot, robustness, inject, pair, h1_h3, controlled, paired,
                     exposure, diagnostics, joint, threshold, h5):
         command.add_argument("--output", type=Path, required=True, help="New result JSON")
+    default_budgets = ", ".join("unlimited" if budget is None else str(budget) for budget in ROBUSTNESS_BUDGETS)
     robustness.add_argument("--budget", type=_budget, action="append", metavar="B",
-                            help="Budget (repeatable, default: unlimited, 5, 11, 20, 40)")
+                            help=f"Budget (repeatable, default: {default_budgets})")
     robustness.add_argument("--delay", type=int, action="append", metavar="m",
                             help="Memory admission delay (repeatable, default: 0, 1, 3, 10)")
     run.add_argument("--delay", type=int, required=True, metavar="m", help="Memory admission delay")
@@ -264,7 +263,7 @@ def main() -> None:
         "--calibration", type=Path, action="append", required=True,
         help="WCEP18 paired-effects JSON (one per budget)",
     )
-    for command, repeats in ((h2, H2_REPEATS), (precision, 0), (robustness, ROBUSTNESS_REPEATS)):
+    for command, repeats in ((h1_h3, H1_H3_REPEATS), (robustness, ROBUSTNESS_REPEATS)):
         command.add_argument("--repeats", type=int, default=repeats, help="Within-day shuffles (default: %(default)s)")
     args = parser.parse_args()
 
@@ -274,7 +273,7 @@ def main() -> None:
 
     if args.command == "run" and args.delay < 0:
         run.error("m must be nonnegative")
-    if args.command in ("h2", "precision", "robustness") and args.repeats < 0:
+    if args.command in ("h1-h3", "robustness") and args.repeats < 0:
         commands.choices[args.command].error("repeats must be a nonnegative integer")
     if args.command == "paired-effects":
         if args.delay and any(delay < 1 for delay in args.delay):
@@ -341,10 +340,8 @@ def main() -> None:
                     result["scenario"] = scenario
             elif args.command == "pair":
                 result = run_wcep_pair(dataset, budget=args.budget)
-            elif args.command == "h2":
-                result = run_h2(dataset, repeats=args.repeats)
-            elif args.command == "precision":
-                result = run_natural_precision(dataset, repeats=args.repeats)
+            elif args.command == "h1-h3":
+                result = run_h1_h3(dataset, repeats=args.repeats)
             elif args.command == "controlled-precision":
                 result = run_controlled_precision(
                     dataset, budget=args.budget, precisions=args.precision or PRECISION_POINTS[::2],

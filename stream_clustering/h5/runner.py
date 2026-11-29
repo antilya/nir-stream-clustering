@@ -6,14 +6,14 @@ from math import isfinite
 from ..data import WCEPDataset
 from ..engine import EngineConfig, StreamEngine
 from ..evaluation import Evaluator
-from ..experiment import WCEP_CONFIG, _finish_stream, _wcep_report
+from ..experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _finish_stream, _wcep_report
 from ..paired import PAIRED_DELAYS
 from .analysis import forecast_h5, pair_h5, summarize_h5
 from .controls import ConfidenceQuotaEngine, admission_fraction, quota_accounting
 
 
 _REVIEW_THRESHOLDS = (75, 85, 95)
-_BUDGETS = {"high": None, "low": 11}
+_BUDGETS = {"high": None, "low": WCEP_LOW_BUDGET}
 _INPUTS = ("data_sha256", "embeddings_sha256")
 
 

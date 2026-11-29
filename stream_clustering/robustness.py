@@ -6,10 +6,10 @@ from statistics import fmean
 from .analysis import summarize_h1, summarize_transfer_precision
 from .data import WCEPDataset, order_rows
 from .engine import EngineConfig
-from .experiment import H2_LOW_BUDGET, WCEP_CONFIG, _class_gains, _run_wcep
+from .experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _class_gains, _run_wcep
 
 
-ROBUSTNESS_BUDGETS = (None, 5, H2_LOW_BUDGET, 20, 40)
+ROBUSTNESS_BUDGETS = (None, 5, WCEP_LOW_BUDGET, 20, 40)
 ROBUSTNESS_DELAYS = (0, 1, 3, 10)
 ROBUSTNESS_REPEATS = 2
 

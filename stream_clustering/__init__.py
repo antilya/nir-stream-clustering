@@ -3,8 +3,7 @@ from .diagnostic_windows import compare_exposure_runs
 from .engine import EngineConfig
 from .experiment import (
     run_controlled_precision,
-    run_h2,
-    run_natural_precision,
+    run_h1_h3,
     run_wcep,
     run_wcep_pair,
 )
@@ -18,6 +17,6 @@ from .threshold import compare_wcep_thresholds
 
 __all__ = [
     "EngineConfig", "compare_exposure_runs", "compare_wcep_thresholds", "run_controlled_precision",
-    "run_h2", "run_h5", "run_joint_effects", "run_natural_precision", "run_paired_effects", "run_pilot",
+    "run_h1_h3", "run_h5", "run_joint_effects", "run_paired_effects", "run_pilot",
     "run_robustness", "run_wcep", "run_wcep_pair", "summarize_exposure", "summarize_single_effects",
 ]

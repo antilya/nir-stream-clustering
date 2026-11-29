@@ -17,8 +17,8 @@ from .precision import PrecisionEngine
 
 
 WCEP_CONFIG = EngineConfig(assignment_threshold=0.65, memory_days=7)
-H2_REPEATS = 29
-H2_LOW_BUDGET = 11
+WCEP_LOW_BUDGET = 11
+H1_H3_REPEATS = 29
 PRECISION_POINTS = (Fraction(0), Fraction(1, 4), Fraction(1, 2), Fraction(3, 4), Fraction(1))
 
 
@@ -143,10 +143,10 @@ def run_wcep_pair(
     return {"m0": m0, "m1": m1, "class_gains": class_gains, "h1": h1}
 
 
-def run_h2(
+def run_h1_h3(
     dataset: WCEPDataset,
     *,
-    repeats: int = H2_REPEATS,
+    repeats: int = H1_H3_REPEATS,
     config: EngineConfig = WCEP_CONFIG,
 ) -> dict:
     orders, precision_orders = [], []
@@ -171,7 +171,7 @@ def run_h2(
         all_classes[metric] = sum(defined) / len(defined) if defined and len(defined) == len(values) else None
 
     return {
-        "budgets": {"low": H2_LOW_BUDGET, "high": None},
+        "budgets": {"low": WCEP_LOW_BUDGET, "high": None},
         "delays": [0, 1],
         "config": asdict(config),
         "data_sha256": dataset.data_sha256,
@@ -202,42 +202,25 @@ def _natural_orders(
         raise ValueError("repeats must be a nonnegative integer")
 
     for seed in chain((None,), range(repeats)):
-        low = run_wcep_pair(dataset, budget=H2_LOW_BUDGET, config=config, seed=seed)
-        high = run_wcep_pair(dataset, budget=None, config=config, seed=seed)
-        comparison = compare_h2_order(low["h1"], high["h1"], seed=seed)
+        low_budget_pair = run_wcep_pair(dataset, budget=WCEP_LOW_BUDGET, config=config, seed=seed)
+        unlimited_pair = run_wcep_pair(dataset, budget=None, config=config, seed=seed)
+        comparison = compare_h2_order(low_budget_pair["h1"], unlimited_pair["h1"], seed=seed)
         common = comparison["common"]
         common_classes = {row["class_id"] for row in common["class_gains"]}
         precision = {
             "order": comparison["order"],
             "seed": seed,
-            "low": _transfer_precision(low),
-            "high": _transfer_precision(high),
+            "low": _transfer_precision(low_budget_pair),
+            "high": _transfer_precision(unlimited_pair),
             "common": {
                 "class_ids": sorted(common_classes),
                 "difference_low_minus_high": common["difference_low_minus_high"],
-                "low": _transfer_precision(low, common_classes),
-                "high": _transfer_precision(high, common_classes),
+                "low": _transfer_precision(low_budget_pair, common_classes),
+                "high": _transfer_precision(unlimited_pair, common_classes),
             },
         }
-        del low, high  # Release full run logs before starting the next order.
+        del low_budget_pair, unlimited_pair  # Release full run logs before starting the next order.
         yield comparison, precision
-
-
-def run_natural_precision(
-    dataset: WCEPDataset,
-    *,
-    repeats: int = 0,
-    config: EngineConfig = WCEP_CONFIG,
-) -> dict:
-    orders = [precision for _, precision in _natural_orders(dataset, repeats=repeats, config=config)]
-    return {
-        "budgets": {"low": H2_LOW_BUDGET, "high": None},
-        "delays": [0, 1],
-        "config": asdict(config),
-        "data_sha256": dataset.data_sha256,
-        "embeddings_sha256": dataset.embeddings_sha256,
-        "orders": orders,
-    }
 
 
 def _controlled_summary(run: dict) -> dict:
