@@ -133,25 +133,10 @@ def summarize_h5(
                            intervals.get(case_id, {}).get("ci95"))
         for case_id, forecast in predictions.items()
     }
-    measured = [
-        (row["predicted_G"], row["actual_G"]) for row in decisions.values()
-        if row["predicted_G"] is not None and row["actual_G"] is not None
-    ]
-    nonzero = [(predicted, actual) for predicted, actual in measured if predicted != 0]
-    count = len(measured)
     return {
         "primary": decisions,
         "primary_status_counts": dict(Counter(row["status"] for row in decisions.values())),
         "informative_conditions": sum(row["informative"] for row in decisions.values()),
-        "forecast_accuracy": {
-            "conditions": count,
-            "mae": sum(abs(predicted - actual) for predicted, actual in measured) / count if count else None,
-            "zero_mae": sum(abs(actual) for _, actual in measured) / count if count else None,
-            "nonzero_predictions": len(nonzero),
-            "nonzero_sign_matches": sum(
-                actual != 0 and (predicted > 0) == (actual > 0) for predicted, actual in nonzero
-            ),
-        },
         "bootstrap": {
             "primary": primary,
             "sensitivity": {
