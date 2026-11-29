@@ -6,7 +6,6 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from .data import WCEP_DATASETS, WCEP_PRIMARY_ENCODER, load_local_wcep, load_wcep, local_wcep_paths
-from .demo import main as demo
 from .diagnostic_effects import summarize_single_effects
 from .diagnostic_windows import compare_exposure_runs
 from .embeddings import WCEP_ENCODERS, encode_wcep
@@ -270,7 +269,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command is None:
-        demo()
+        parser.print_help()
         return
 
     if args.command == "run" and args.delay < 0:

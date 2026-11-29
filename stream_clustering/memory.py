@@ -66,5 +66,3 @@ class CenterTable:
 class Pending:
     target: int
     remaining: int
-    transfer_t: int
-    initial_delay: int

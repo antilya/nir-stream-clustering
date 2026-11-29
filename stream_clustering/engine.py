@@ -60,7 +60,6 @@ class StreamEngine:
         self.clusters: dict[int, Cluster] = {}
         self._center_table = CenterTable(self.embeddings.shape[1])
         self.pending: dict[int, Pending] = {}
-        self.arrivals: dict[int, int] = {}
         self.dates: dict[int, date] = {}
         self.confidence: dict[int, float] = {}
         self.request_log: list[dict] = []
@@ -198,7 +197,6 @@ class StreamEngine:
                 self._emit("day_transition", previous_day=previous_day, new_day=self._day_label)
                 self._expire_memory()
         self.t += 1
-        self.arrivals[row_id] = self.t
         self.dates[row_id] = day
         self._active.append(row_id)
         if self.config.memory_days is not None:
@@ -291,7 +289,7 @@ class StreamEngine:
         self.accepted_changes.append(change)
         self._emit("move", **details)
         if existing and delay > 0 and self._memory_eligible(row_id):
-            self.pending[row_id] = Pending(target, delay, self.t, delay)
+            self.pending[row_id] = Pending(target, delay)
         else:
             self._admit(row_id, "move" if existing else "new_cluster")
         self._emit("move_complete", **details)
@@ -341,33 +339,3 @@ class StreamEngine:
             self._review_day()
         self.finished = True
         self._emit("finish")
-
-    def assert_invariants(self) -> None:
-        seen = set()
-        for cluster_id, cluster in self.clusters.items():
-            assert not seen & cluster.members
-            seen.update(cluster.members)
-            assert cluster.memory <= cluster.members
-            assert all(self.assignments[row] == cluster_id for row in cluster.members)
-            expected = (self.embeddings[sorted(cluster.memory)].sum(axis=0, dtype=np.float64)
-                        if cluster.memory else np.zeros(self.embeddings.shape[1]))
-            np.testing.assert_allclose(cluster.vector_sum, expected, atol=1e-6)
-        assert seen == set(self.assignments)
-        for row, pending in self.pending.items():
-            assert self.assignments[row] == pending.target
-            assert row not in self.clusters[pending.target].memory
-            assert 0 < pending.remaining <= pending.initial_delay
-            assert self._memory_eligible(row)
-        for row, cluster_id in self.assignments.items():
-            if self._memory_eligible(row):
-                assert (row in self.clusters[cluster_id].memory) != (row in self.pending)
-            else:
-                assert row not in self.clusters[cluster_id].memory
-                assert row not in self.pending
-        if self.budget is not None:
-            history = deque()
-            for change in self.accepted_changes:
-                while history and history[0] <= change["t"] - self.config.budget_window:
-                    history.popleft()
-                history.append(change["t"])
-                assert len(history) <= self.budget

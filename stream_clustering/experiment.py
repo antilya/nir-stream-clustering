@@ -1,10 +1,7 @@
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import asdict, dataclass
-from datetime import date
+from dataclasses import asdict
 from fractions import Fraction
 from itertools import chain
-
-from numpy.typing import ArrayLike
 
 from .analysis import (
     compare_h2_order,
@@ -25,28 +22,13 @@ H2_LOW_BUDGET = 11
 PRECISION_POINTS = (Fraction(0), Fraction(1, 4), Fraction(1, 2), Fraction(3, 4), Fraction(1))
 
 
-@dataclass(frozen=True)
-class Article:
-    day: date | str
-    embedding: tuple[float, ...]
-    label: str
-
-
-@dataclass(frozen=True)
-class _EvaluationDataset:
-    articles: Sequence[Article]
-    labels: dict[int, str]
-    flagged_duplicates: frozenset[int] = frozenset()
-
-
 def _execute(
-    dataset: _EvaluationDataset | WCEPDataset,
-    embeddings: ArrayLike,
+    dataset: WCEPDataset,
     order: Iterable[int],
     *,
     budget: int | None,
     delay: int,
-    config: EngineConfig | None,
+    config: EngineConfig,
     virtual_delays: tuple[int, ...] = (),
     precision: Fraction | None = None,
     phase: int = 0,
@@ -54,43 +36,24 @@ def _execute(
     evaluator = Evaluator(dataset, virtual_delays=virtual_delays)
     if precision is None:
         engine = StreamEngine(
-            embeddings, config=config, budget=budget, delay=delay, observer=evaluator,
+            dataset.embeddings, config=config, budget=budget, delay=delay, observer=evaluator,
         )
     else:
         engine = PrecisionEngine(
-            embeddings, config=config, budget=budget, delay=delay,
+            dataset.embeddings, config=config, budget=budget, delay=delay,
             evaluator=evaluator, precision=precision, phase=phase,
         )
     return engine, _finish_stream(engine, evaluator, dataset.articles, order)
 
 
 def _finish_stream(
-    engine: StreamEngine, evaluator: Evaluator, articles: Sequence[Article | WCEPArticle],
+    engine: StreamEngine, evaluator: Evaluator, articles: Sequence[WCEPArticle],
     order: Iterable[int],
 ) -> dict:
     for row_id in order:
         engine.arrive(row_id, articles[row_id].day)
     engine.finish()
     return evaluator.result(engine)
-
-
-def run_stream(
-    articles: Sequence[Article],
-    *,
-    budget: int | None,
-    delay: int,
-    config: EngineConfig | None = None,
-) -> dict:
-    if not articles:
-        raise ValueError("stream is empty")
-
-    embeddings = [article.embedding for article in articles]
-    labels = {row_id: article.label for row_id, article in enumerate(articles)}
-    _, result = _execute(
-        _EvaluationDataset(articles, labels), embeddings, range(len(articles)),
-        config=config, budget=budget, delay=delay,
-    )
-    return result
 
 
 def _run_wcep(
@@ -105,7 +68,7 @@ def _run_wcep(
     phase: int = 0,
 ) -> dict:
     engine, result = _execute(
-        dataset, dataset.embeddings, order,
+        dataset, order,
         config=config, budget=budget, delay=delay,
         virtual_delays=(1, 3, 10) if precision is None and delay == 0 else (),
         precision=precision, phase=phase,
