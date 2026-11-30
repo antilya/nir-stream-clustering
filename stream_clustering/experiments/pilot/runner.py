@@ -1,9 +1,9 @@
 from dataclasses import asdict
 
-from .data import WCEPDataset, _WCEP_DATASET_FILES, order_rows
-from .engine import StreamEngine
-from .experiment import WCEP_CONFIG, _run_wcep
-from .pilot_statistics import compare_runs, select_low_budget, summarize_run
+from ...core.engine import StreamEngine
+from ...datasets.data import WCEPDataset, _WCEP_DATASET_FILES, order_rows
+from ..experiment import WCEP_CONFIG, _run_wcep
+from .statistics import compare_runs, select_low_budget, summarize_run
 
 
 _ORDER_SEEDS = (None, 0, 1)

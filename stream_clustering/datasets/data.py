@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 WCEP_DATA_DIR = _PROJECT_ROOT / "data"
 
 

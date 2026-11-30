@@ -7,9 +7,9 @@ from hashlib import blake2b
 from itertools import groupby
 from pickle import dumps
 
-from .data import WCEPDataset, order_rows
-from .engine import EngineConfig, StreamEngine
-from .evaluation import Evaluator
+from ...core.engine import EngineConfig, StreamEngine
+from ...core.evaluation import Evaluator
+from ...datasets.data import WCEPDataset, order_rows
 from .exposure import exposure_window
 
 

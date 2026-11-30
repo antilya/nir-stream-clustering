@@ -4,7 +4,7 @@ from fractions import Fraction
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ..engine import EngineConfig, StreamEngine
+from ....core.engine import EngineConfig, StreamEngine
 
 
 def admission_fraction(result: dict, *, memory_days: int | None) -> dict:

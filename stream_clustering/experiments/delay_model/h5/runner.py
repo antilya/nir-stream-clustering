@@ -3,10 +3,10 @@ from dataclasses import asdict, replace
 from fractions import Fraction
 from math import isfinite
 
-from ..data import WCEPDataset
-from ..engine import EngineConfig, StreamEngine
-from ..evaluation import Evaluator
-from ..experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _finish_stream, _wcep_report
+from ....core.engine import EngineConfig, StreamEngine
+from ....core.evaluation import Evaluator
+from ....datasets.data import WCEPDataset
+from ...experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _finish_stream, _wcep_report
 from ..paired import PAIRED_DELAYS
 from .analysis import forecast_h5, pair_h5, summarize_h5
 from .controls import ConfidenceQuotaEngine, admission_fraction, quota_accounting

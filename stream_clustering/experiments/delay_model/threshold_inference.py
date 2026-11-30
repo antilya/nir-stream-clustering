@@ -4,7 +4,7 @@ from math import isclose
 
 import numpy as np
 
-from .experiment import CONTROLLED_DAILY_FIELDS
+from ..experiment import CONTROLLED_DAILY_FIELDS
 from .threshold_root import measure_threshold
 
 

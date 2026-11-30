@@ -3,10 +3,10 @@ from dataclasses import asdict
 from itertools import chain
 from statistics import fmean
 
-from .analysis import summarize_h1, summarize_transfer_precision
-from .data import WCEPDataset, order_rows
-from .engine import EngineConfig
-from .experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _class_gains, _run_wcep
+from ...core.engine import EngineConfig
+from ...datasets.data import WCEPDataset, order_rows
+from ..experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _class_gains, _run_wcep
+from ..h1_h3_analysis import summarize_h1, summarize_transfer_precision
 
 
 ROBUSTNESS_BUDGETS = (None, 5, WCEP_LOW_BUDGET, 20, 40)

@@ -3,8 +3,8 @@ from fractions import Fraction
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .engine import EngineConfig, StreamEngine
-from .evaluation import Evaluator, transfer_category
+from ..core.engine import EngineConfig, StreamEngine
+from ..core.evaluation import Evaluator, transfer_category
 
 
 class PrecisionEngine(StreamEngine):

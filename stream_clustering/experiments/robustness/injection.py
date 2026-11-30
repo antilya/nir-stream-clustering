@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from .data import (
+from ...datasets.data import (
     WCEP_PRIMARY_ENCODER,
     _WCEP_EMBEDDING_HASHES,
     _WCEP_DATASET_FILES,
@@ -22,7 +22,7 @@ from .data import (
     load_wcep,
     local_wcep_paths,
 )
-from .embeddings import WCEP_ENCODERS
+from ...datasets.embeddings import WCEP_ENCODERS
 
 
 INJECTION_SCHEDULES = ("burst", "steady", "accelerating", "flash")

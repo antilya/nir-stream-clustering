@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from fractions import Fraction
 
-from .data import _WCEP_DATASET_FILES
+from ...datasets.data import _WCEP_DATASET_FILES
 from .threshold_inference import (
     H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED, conditional_balance, summarize_h4,
 )

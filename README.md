@@ -159,7 +159,7 @@ python -m stream_clustering robustness --dataset WCEP19 --encoder all-mpnet-base
 
 Основной интерфейс — `python -m stream_clustering`. Список команд выводит `--help`, справку по аргументам и значениям по умолчанию — например, `python -m stream_clustering threshold --help`.
 
-`prepare-data` распаковывает архив релиза, а `data.py` загружает статьи и их эмбеддинги. В `run` и `pair` модуль `experiment.py` подаёт статьи по одной, а `engine.py` назначает их кластерам и управляет включением в память. По назначениям и меткам классов `evaluation.py` считает задержку обнаружения, долю обнаруженных классов и B³-F1. Команда сохраняет отчёт в JSON по пути `--output`.
+`prepare-data` распаковывает архив релиза в `data/`. При запуске `run` или `pair` статьи загружаются вместе с эмбеддингами и поступают в алгоритм по одной. Алгоритм назначает статьи кластерам и управляет включением в память. По назначениям и меткам классов рассчитываются задержка обнаружения, доля обнаруженных классов и B³-F1. Команда сохраняет отчёт в JSON по пути `--output`.
 
 | Команды | Вход и результат |
 | --- | --- |
@@ -169,8 +169,15 @@ python -m stream_clustering robustness --dataset WCEP19 --encoder all-mpnet-base
 | `threshold`, `h5` | Отчёты подготовки H4 или корпус WCEP19 с калибровками WCEP18 → JSON проверки гипотезы. |
 | `robustness`, `inject-wcep`, `model-diagnostics`, `joint-effects` | Сетка параметров, подготовка внедрённых классов и отчёты для проверки допущений модели. |
 
-- [stream_clustering/](stream_clustering/) — код алгоритма, метрик и экспериментов. [Точка входа CLI](stream_clustering/__main__.py) · [Экспортируемые функции Python](stream_clustering/__init__.py)
-- [datasets.toml](datasets.toml) — адрес архива релиза, имена файлов и контрольные суммы.
+- `stream_clustering/datasets/` — скачивание архива, чтение WCEP и вычисление эмбеддингов. [Код загрузки данных](stream_clustering/datasets/) · [Адрес архива и контрольные суммы](datasets.toml)
+- `stream_clustering/core/` — потоковая кластеризация, память кластеров и расчёт метрик. [Код алгоритма](stream_clustering/core/)
+- `stream_clustering/experiments/` — прогоны и анализ результатов. [Код экспериментов](stream_clustering/experiments/)
+  - `experiment.py` — одиночные и парные прогоны, H1–H3 и прогоны с управляемой точностью. [Код прогонов](stream_clustering/experiments/experiment.py)
+  - `pilot/` — пилот на WCEP18 и его статистика. [Код пилота](stream_clustering/experiments/pilot/)
+  - `delay_model/` — калибровка модели отсрочки и проверка H4 и H5. [Код проверки модели](stream_clustering/experiments/delay_model/)
+  - `diagnostics/` — проверка временных окон и эффектов отдельных и совместных переносов. [Код диагностики](stream_clustering/experiments/diagnostics/)
+  - `robustness/` — внедрение классов и проверка устойчивости результатов. [Код проверки устойчивости](stream_clustering/experiments/robustness/)
+- В корне пакета находятся точка входа командной строки и интерфейс Python. [CLI](stream_clustering/__main__.py) · [Интерфейс Python](stream_clustering/__init__.py)
 
 ## Цитирование
 

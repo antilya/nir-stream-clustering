@@ -5,11 +5,25 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .data import WCEP_DATA_DIR, WCEP_DATASETS, WCEP_PRIMARY_ENCODER, load_local_wcep, load_wcep, local_wcep_paths
-from .diagnostic_effects import summarize_single_effects
-from .diagnostic_windows import compare_exposure_runs
-from .embeddings import WCEP_ENCODERS, encode_wcep
-from .experiment import (
+from .datasets.data import (
+    WCEP_DATA_DIR,
+    WCEP_DATASETS,
+    WCEP_PRIMARY_ENCODER,
+    load_local_wcep,
+    load_wcep,
+    local_wcep_paths,
+)
+from .datasets.embeddings import WCEP_ENCODERS, encode_wcep
+from .datasets.prepare_data import prepare_datasets
+from .experiments.delay_model.exposure import summarize_exposure_series
+from .experiments.delay_model.h5 import run_h5
+from .experiments.delay_model.paired import PAIRED_DELAYS, run_paired_effects
+from .experiments.delay_model.threshold import compare_wcep_thresholds
+from .experiments.delay_model.threshold_inference import H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED
+from .experiments.diagnostics.effects import summarize_single_effects
+from .experiments.diagnostics.joint import run_joint_effects
+from .experiments.diagnostics.windows import compare_exposure_runs
+from .experiments.experiment import (
     H1_H3_REPEATS,
     PRECISION_POINTS,
     WCEP_CONFIG,
@@ -18,22 +32,20 @@ from .experiment import (
     run_wcep,
     run_wcep_pair,
 )
-from .exposure import summarize_exposure_series
-from .h5 import run_h5
-from .injection import (
+from .experiments.pilot.runner import run_pilot
+from .experiments.robustness.injection import (
     INJECTION_ARTICLES,
     INJECTION_CLASSES,
     INJECTION_SCHEDULES,
     INJECTION_SEED,
     prepare_injected_wcep,
 )
-from .joint import run_joint_effects
-from .paired import PAIRED_DELAYS, run_paired_effects
-from .pilot import run_pilot
-from .prepare_data import prepare_datasets
-from .robustness import ROBUSTNESS_BUDGETS, ROBUSTNESS_DELAYS, ROBUSTNESS_REPEATS, run_robustness
-from .threshold import compare_wcep_thresholds
-from .threshold_inference import H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED
+from .experiments.robustness.runner import (
+    ROBUSTNESS_BUDGETS,
+    ROBUSTNESS_DELAYS,
+    ROBUSTNESS_REPEATS,
+    run_robustness,
+)
 
 
 def _budget(value: str) -> int | None:

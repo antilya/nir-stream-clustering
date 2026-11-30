@@ -3,16 +3,16 @@ from dataclasses import asdict
 from fractions import Fraction
 from itertools import chain
 
-from .analysis import (
+from ..core.engine import EngineConfig, StreamEngine
+from ..core.evaluation import Evaluator
+from ..datasets.data import WCEPArticle, WCEPDataset, order_rows
+from .h1_h3_analysis import (
     compare_h2_order,
     summarize_h1,
     summarize_h2,
     summarize_h3,
     summarize_transfer_precision,
 )
-from .data import WCEPArticle, WCEPDataset, order_rows
-from .engine import EngineConfig, StreamEngine
-from .evaluation import Evaluator
 from .precision import PrecisionEngine
 
 

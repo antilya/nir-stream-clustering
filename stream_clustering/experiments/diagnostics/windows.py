@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from statistics import mean, stdev
 
-from .exposure import _observed_window
+from ..delay_model.exposure import _observed_window
 
 
 _MATCH_FIELDS = ("order", "B", "config", "data_sha256", "embeddings_sha256")
