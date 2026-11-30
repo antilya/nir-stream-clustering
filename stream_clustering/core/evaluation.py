@@ -98,7 +98,6 @@ class Evaluator:
 
         label = self.labels[row_id]
         target = event["target"]
-        # Compare against the pre-move plurality.
         category = transfer_category(self.cluster_counts.get(target, {}), label)
         correct, error = category == "correct", category == "error"
 
@@ -186,7 +185,6 @@ class Evaluator:
     def result(self, engine) -> dict:
         if len(engine.assignments) != len(self.dataset.articles):
             raise ValueError("evaluation requires the full stream")
-        # B-cubed includes articles outside memory.
         article_count = len(engine.assignments)
         precision_sum = recall_sum = 0.0
         for counts in self.cluster_counts.values():

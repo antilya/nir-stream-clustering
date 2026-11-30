@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 from ...core.engine import StreamEngine
+from ...core.vectors import NormalizedEmbeddings
 from ...datasets.data import WCEPDataset, _WCEP_DATASET_FILES, order_rows
 from ..experiment import WCEP_CONFIG, _run_wcep
 from .statistics import compare_runs, select_low_budget, summarize_run
@@ -10,8 +11,8 @@ _ORDER_SEEDS = (None, 0, 1)
 _DELAYS = (0, 1, 3, 10)
 
 
-def _calibrate_budget(dataset: WCEPDataset) -> dict:
-    engine = StreamEngine(dataset.embeddings, config=WCEP_CONFIG, budget=None, delay=0)
+def _calibrate_budget(dataset: WCEPDataset, embeddings: NormalizedEmbeddings) -> dict:
+    engine = StreamEngine(embeddings, config=WCEP_CONFIG, budget=None, delay=0)
     for row_id in dataset.order:
         engine.arrive(row_id, dataset.articles[row_id].day)
     engine.finish()
@@ -35,7 +36,8 @@ def run_pilot(dataset: WCEPDataset) -> dict:
     if (dataset.data_sha256, dataset.embeddings_sha256) != (files.data_sha256, files.embeddings_sha256):
         raise ValueError("the pilot requires the pinned WCEP18 data and embeddings")
 
-    calibration = _calibrate_budget(dataset)
+    embeddings = NormalizedEmbeddings(dataset.embeddings)
+    calibration = _calibrate_budget(dataset, embeddings)
     budgets = {"high": None, "low": calibration["choice"]["budget"]}
     runs = {}
     comparisons = {}
@@ -46,7 +48,7 @@ def run_pilot(dataset: WCEPDataset) -> dict:
         for arm, budget in budgets.items():
             for delay in _DELAYS:
                 report = _run_wcep(
-                    dataset, order, budget=budget, delay=delay, config=WCEP_CONFIG, seed=seed,
+                    dataset, order, embeddings=embeddings, budget=budget, delay=delay, config=WCEP_CONFIG, seed=seed,
                 )
                 summary = summarize_run(report["result"])
                 report["summary"] = summary

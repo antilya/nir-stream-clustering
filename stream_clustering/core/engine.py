@@ -1,5 +1,3 @@
-# Fixed-encoder adaptation of the HRSTORY review rule.
-
 from __future__ import annotations
 
 from collections import deque
@@ -10,8 +8,8 @@ from datetime import date, timedelta
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .memory import CenterTable, Cluster, Pending
-from .vectors import normalize_embeddings, unit_center
+from .memory import CenterTable, Cluster
+from .vectors import NormalizedEmbeddings, normalize_embeddings, unit_center
 
 
 @dataclass(frozen=True)
@@ -41,7 +39,7 @@ class EngineConfig:
 class StreamEngine:
     def __init__(
         self,
-        embeddings: ArrayLike,
+        embeddings: ArrayLike | NormalizedEmbeddings,
         config: EngineConfig | None = None,
         budget: int | None = None,
         delay: int = 0,
@@ -51,7 +49,10 @@ class StreamEngine:
             raise ValueError("budget must be a positive integer or None")
         if type(delay) is not int or delay < 0:
             raise ValueError("delay must be a nonnegative integer")
-        self.embeddings = normalize_embeddings(embeddings)
+        self.embeddings = (
+            embeddings.values if isinstance(embeddings, NormalizedEmbeddings)
+            else normalize_embeddings(embeddings)
+        )
         self.config = config or EngineConfig()
         self.budget = budget
         self.delay = delay
@@ -59,7 +60,7 @@ class StreamEngine:
         self.assignments: dict[int, int] = {}
         self.clusters: dict[int, Cluster] = {}
         self._center_table = CenterTable(self.embeddings.shape[1])
-        self.pending: dict[int, Pending] = {}
+        self.pending: dict[int, dict[int, int]] = {}
         self.dates: dict[int, date] = {}
         self.confidence: dict[int, float] = {}
         self.request_log: list[dict] = []
@@ -98,10 +99,22 @@ class StreamEngine:
         )
         return cluster_id
 
+    def _is_pending(self, row_id: int) -> bool:
+        return row_id in self.pending.get(self.assignments[row_id], ())
+
+    def _clear_pending(self, row_id: int) -> bool:
+        target = self.assignments[row_id]
+        waiting = self.pending.get(target)
+        if waiting is None:
+            return False
+        was_pending = waiting.pop(row_id, None) is not None
+        if not waiting:
+            del self.pending[target]
+        return was_pending
+
     def _admit(self, row_id: int, reason: str) -> None:
-        # Transfers do not reset memory age.
         if not self._memory_eligible(row_id):
-            self.pending.pop(row_id, None)
+            self._clear_pending(row_id)
             return
         target = self.assignments[row_id]
         cluster = self.clusters[target]
@@ -109,7 +122,7 @@ class StreamEngine:
             return
         cluster.remember(row_id, self.embeddings[row_id])
         self._center_table.update(target, cluster.center)
-        self.pending.pop(row_id, None)
+        self._clear_pending(row_id)
         self._emit(
             "inclusion", row_id=row_id, target=target,
             target_born_t=cluster.born_t, reason=reason,
@@ -133,9 +146,7 @@ class StreamEngine:
             row_id = self._memory_expiry.popleft()
             target = self.assignments[row_id]
             was_in_memory = self._forget(row_id, target)
-            was_pending = row_id in self.pending
-            self.pending.pop(row_id, None)
-            # Report expiry even if the article already left memory.
+            was_pending = self._clear_pending(row_id)
             self._emit(
                 "memory_expired", row_id=row_id, target=target,
                 was_in_memory=was_in_memory, was_pending=was_pending,
@@ -146,7 +157,6 @@ class StreamEngine:
 
     def _centers(self, excluded: set[int] | None = None) -> tuple[list[int], np.ndarray]:
         ids, centers = [], []
-        # ID order breaks cosine ties.
         for cluster_id, cluster in self.clusters.items():
             center = cluster.center
             removed = cluster.memory & excluded if excluded else ()
@@ -214,11 +224,12 @@ class StreamEngine:
             "arrival", row_id=row_id, target=target,
             existing_target=existing, target_born_t=self.clusters[target].born_t,
         )
-        # Only new arrivals advance admission timers.
-        for pending_row, pending in list(self.pending.items()):
-            if pending.target == target:
-                pending.remaining -= 1
-                if pending.remaining == 0:
+        waiting = self.pending.get(target)
+        if waiting:
+            for pending_row in list(waiting):
+                remaining = waiting[pending_row] - 1
+                waiting[pending_row] = remaining
+                if remaining == 0:
                     self._admit(pending_row, "delay_elapsed")
         self._emit("arrival_complete", row_id=row_id, target=target)
 
@@ -257,8 +268,6 @@ class StreamEngine:
         if not accepted:
             self._emit("blocked", **request)
             return None
-        target_members = tuple(sorted(self.clusters[target].members)) if existing else ()
-        # Send the next ID before creating the cluster.
         accepted_target = target if existing else self._next_cluster
         delay = self._move_delay(existing)
         details = {
@@ -266,12 +275,11 @@ class StreamEngine:
             "source": source,
             "target": accepted_target,
             "existing_target": existing,
-            "target_members_before": target_members,
             "target_born_t": self.clusters[target].born_t if existing else self.t,
             "source_born_t": self.clusters[source].born_t,
             "round": round_index,
             "confidence": confidence,
-            "was_pending": row_id in self.pending,
+            "was_pending": self._is_pending(row_id),
             "move_index": len(self.accepted_changes),
             "effective_delay": delay,
         }
@@ -279,7 +287,7 @@ class StreamEngine:
         if not existing:
             target = self._new_cluster()
         self._forget(row_id, source)
-        self.pending.pop(row_id, None)
+        self._clear_pending(row_id)
         self.clusters[source].members.remove(row_id)
         self.assignments[row_id] = target
         self.clusters[target].members.add(row_id)
@@ -289,7 +297,7 @@ class StreamEngine:
         self.accepted_changes.append(change)
         self._emit("move", **details)
         if existing and delay > 0 and self._memory_eligible(row_id):
-            self.pending[row_id] = Pending(target, delay)
+            self.pending.setdefault(target, {})[row_id] = delay
         else:
             self._admit(row_id, "move" if existing else "new_cluster")
         self._emit("move_complete", **details)
@@ -312,7 +320,6 @@ class StreamEngine:
             accepted_target = self._request_move(row_id, target, confidence, round_index)
             if (target is None and accepted_target is not None and
                     row_id in self.clusters[accepted_target].memory):
-                # New centers join the pass, existing centers stay fixed.
                 ids.append(accepted_target)
                 centers = np.vstack((centers, self.embeddings[row_id]))
 

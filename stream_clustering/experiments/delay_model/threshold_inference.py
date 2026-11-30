@@ -107,7 +107,6 @@ def _block_totals(daily: np.ndarray, block_days: int, replicates: int, rng) -> n
     starts = rng.integers(0, days - block_days + 1, (replicates, len(offsets)))
     lengths = np.minimum(block_days, days - offsets)
     prefix = np.vstack((np.zeros(fields, dtype=daily.dtype), np.cumsum(daily, axis=0)))
-    # One set of blocks supplies every statistic and policy variant in this stream.
     return (prefix[starts + lengths] - prefix[starts]).sum(axis=1)
 
 
@@ -118,7 +117,6 @@ def _interval(estimate: float | None, draws: list[float | None], *, domain: tupl
     if len(defined) >= 2:
         conditional = np.quantile(defined, [0.025, 0.975]).tolist()
         if estimate is not None:
-            # Bound each percentile over every possible assignment of undefined draws.
             ci95 = [
                 float(np.quantile(defined + [domain[0]] * missing, 0.025)),
                 float(np.quantile(defined + [domain[1]] * missing, 0.975)),
@@ -141,7 +139,6 @@ def _tolerance_status(estimate: float | None, interval: list[float] | None) -> s
     if estimate is None or interval is None:
         return "indeterminate"
     lower, upper = interval
-    # Keep the inclusive boundary despite floating-point subtraction in the error.
     limit = H4_TOLERANCE + 1e-12
     if -limit <= lower and upper <= limit:
         return "confirmed"

@@ -10,7 +10,6 @@ def normalize_embeddings(embeddings: ArrayLike) -> np.ndarray:
     if not np.isfinite(vectors).all():
         raise ValueError("embeddings must be finite and nonzero")
 
-    # Use float64 only for unstable norms.
     with np.errstate(over="ignore", under="ignore"):
         norms = np.linalg.norm(vectors, axis=1)
     unstable = ~np.isfinite(norms) | (norms < np.sqrt(np.finfo(np.float32).tiny))
@@ -25,6 +24,11 @@ def normalize_embeddings(embeddings: ArrayLike) -> np.ndarray:
     np.divide(vectors, norms[:, None], out=normalized, where=~unstable[:, None])
     normalized[unstable] = wide_vectors / wide_norms[:, None]
     return normalized
+
+
+class NormalizedEmbeddings:
+    def __init__(self, embeddings: ArrayLike) -> None:
+        self.values = normalize_embeddings(embeddings)
 
 
 def unit_center(vector_sum: np.ndarray) -> np.ndarray | None:

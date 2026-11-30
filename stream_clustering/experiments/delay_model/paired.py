@@ -57,9 +57,6 @@ class _ReplayEvaluator(Evaluator):
 
 
 def _future_digest(engine: StreamEngine, evaluator: Evaluator) -> bytes:
-    # This is used at a common day end before review refreshes confidence.
-    # Given identical assignments, the common input prefix determines class
-    # counts, arrival times and the review and expiry queues.
     centers = engine._center_table.view()[1]
     digest = blake2b(centers)
     clusters = (
@@ -147,7 +144,6 @@ def _run_branch(
         transfer = evaluator.transfer
         if transfer is None:
             raise RuntimeError("paired replay missed the transfer")
-        # A later event at the same arrival time can add a tied stop reason.
         gate, digest = checkpoints[position]
         if (
             not engine.pending

@@ -5,6 +5,7 @@ from itertools import chain
 
 from ..core.engine import EngineConfig, StreamEngine
 from ..core.evaluation import Evaluator
+from ..core.vectors import NormalizedEmbeddings
 from ..datasets.data import WCEPArticle, WCEPDataset, order_rows
 from .h1_h3_analysis import (
     compare_h2_order,
@@ -26,6 +27,7 @@ def _execute(
     dataset: WCEPDataset,
     order: Iterable[int],
     *,
+    embeddings: NormalizedEmbeddings,
     budget: int | None,
     delay: int,
     config: EngineConfig,
@@ -36,11 +38,11 @@ def _execute(
     evaluator = Evaluator(dataset, virtual_delays=virtual_delays)
     if precision is None:
         engine = StreamEngine(
-            dataset.embeddings, config=config, budget=budget, delay=delay, observer=evaluator,
+            embeddings, config=config, budget=budget, delay=delay, observer=evaluator,
         )
     else:
         engine = PrecisionEngine(
-            dataset.embeddings, config=config, budget=budget, delay=delay,
+            embeddings, config=config, budget=budget, delay=delay,
             evaluator=evaluator, precision=precision, phase=phase,
         )
     return engine, _finish_stream(engine, evaluator, dataset.articles, order)
@@ -60,6 +62,7 @@ def _run_wcep(
     dataset: WCEPDataset,
     order: list[int],
     *,
+    embeddings: NormalizedEmbeddings,
     budget: int | None,
     delay: int,
     config: EngineConfig,
@@ -69,7 +72,7 @@ def _run_wcep(
 ) -> dict:
     engine, result = _execute(
         dataset, order,
-        config=config, budget=budget, delay=delay,
+        embeddings=embeddings, config=config, budget=budget, delay=delay,
         virtual_delays=(1, 3, 10) if precision is None and delay == 0 else (),
         precision=precision, phase=phase,
     )
@@ -110,7 +113,10 @@ def run_wcep(
     delay: int,
     config: EngineConfig = WCEP_CONFIG,
 ) -> dict:
-    return _run_wcep(dataset, dataset.order, budget=budget, delay=delay, config=config, seed=None)
+    return _run_wcep(
+        dataset, dataset.order, embeddings=NormalizedEmbeddings(dataset.embeddings),
+        budget=budget, delay=delay, config=config, seed=None,
+    )
 
 
 def _class_gains(m0: dict, m1: dict) -> list[dict]:
@@ -135,9 +141,18 @@ def run_wcep_pair(
     config: EngineConfig = WCEP_CONFIG,
     seed: int | None = None,
 ) -> dict:
+    return _run_wcep_pair(
+        dataset, NormalizedEmbeddings(dataset.embeddings), budget=budget, config=config, seed=seed,
+    )
+
+
+def _run_wcep_pair(
+    dataset: WCEPDataset, embeddings: NormalizedEmbeddings, *,
+    budget: int | None, config: EngineConfig, seed: int | None,
+) -> dict:
     order = order_rows(dataset, seed)
-    m0 = _run_wcep(dataset, order, budget=budget, delay=0, config=config, seed=seed)
-    m1 = _run_wcep(dataset, order, budget=budget, delay=1, config=config, seed=seed)
+    m0 = _run_wcep(dataset, order, embeddings=embeddings, budget=budget, delay=0, config=config, seed=seed)
+    m1 = _run_wcep(dataset, order, embeddings=embeddings, budget=budget, delay=1, config=config, seed=seed)
     class_gains = _class_gains(m0, m1)
     h1 = summarize_h1(dataset.labels, order, m0["result"]["transfers"], class_gains)
     return {"m0": m0, "m1": m1, "class_gains": class_gains, "h1": h1}
@@ -201,9 +216,10 @@ def _natural_orders(
     if type(repeats) is not int or repeats < 0:
         raise ValueError("repeats must be a nonnegative integer")
 
+    embeddings = NormalizedEmbeddings(dataset.embeddings)
     for seed in chain((None,), range(repeats)):
-        low_budget_pair = run_wcep_pair(dataset, budget=WCEP_LOW_BUDGET, config=config, seed=seed)
-        unlimited_pair = run_wcep_pair(dataset, budget=None, config=config, seed=seed)
+        low_budget_pair = _run_wcep_pair(dataset, embeddings, budget=WCEP_LOW_BUDGET, config=config, seed=seed)
+        unlimited_pair = _run_wcep_pair(dataset, embeddings, budget=None, config=config, seed=seed)
         comparison = compare_h2_order(low_budget_pair["h1"], unlimited_pair["h1"], seed=seed)
         common = comparison["common"]
         common_classes = {row["class_id"] for row in common["class_gains"]}
@@ -219,7 +235,7 @@ def _natural_orders(
                 "high": _transfer_precision(unlimited_pair, common_classes),
             },
         }
-        del low_budget_pair, unlimited_pair  # Release full run logs before starting the next order.
+        del low_budget_pair, unlimited_pair
         yield comparison, precision
 
 
@@ -264,14 +280,17 @@ def run_controlled_precision(
     if not precisions or any(not isinstance(p, Fraction) or p not in PRECISION_POINTS for p in precisions):
         raise ValueError("precision points must be 0, 1/4, 1/2, 3/4, or 1")
 
+    embeddings = NormalizedEmbeddings(dataset.embeddings)
     points = []
     for precision in sorted(set(precisions)):
         phases, daily = [], {}
         total_gain = 0
         for phase in range(precision.denominator):
             m0, m1 = (
-                _run_wcep(dataset, dataset.order, budget=budget, delay=delay,
-                          config=config, seed=None, precision=precision, phase=phase)
+                _run_wcep(
+                    dataset, dataset.order, embeddings=embeddings, budget=budget, delay=delay,
+                    config=config, seed=None, precision=precision, phase=phase,
+                )
                 for delay in (0, 1)
             )
             gains = _class_gains(m0, m1)

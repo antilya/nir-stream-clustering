@@ -1,6 +1,5 @@
 """Build controlled arrival schedules from complete WCEP background streams."""
 
-import hashlib
 import json
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager
@@ -17,9 +16,9 @@ from ...datasets.data import (
     _WCEP_EMBEDDING_HASHES,
     _WCEP_DATASET_FILES,
     _file_sha256,
+    _load_embeddings,
     _read_articles,
-    load_local_wcep,
-    load_wcep,
+    _read_wcep_source,
     local_wcep_paths,
 )
 from ...datasets.embeddings import WCEP_ENCODERS
@@ -43,11 +42,8 @@ _PINNED_ENCODER = {
 
 
 def _read_source(path, local_dataset):
-    payload = path.read_bytes()
-    digest = hashlib.sha256(payload).hexdigest()
-    if local_dataset is not None and digest != _WCEP_DATASET_FILES[local_dataset.upper()].data_sha256:
-        raise ValueError(f"data checksum mismatch: {path}")
-    columns = json.loads(payload)
+    expected_hash = _WCEP_DATASET_FILES[local_dataset.upper()].data_sha256 if local_dataset is not None else None
+    columns, digest = _read_wcep_source(path, expected_hash)
     return columns, digest, _read_articles(columns)
 
 
@@ -183,32 +179,27 @@ def _write_json(path, payload):
         stream.write("\n")
 
 
-def _source_vectors(data_path, embeddings_path, expected_data_hash, *, local_dataset, local_encoder):
-    dataset = (
-        load_wcep(data_path, embeddings_path) if local_dataset is None
-        else load_local_wcep(local_dataset, encoder=local_encoder)
+def _source_vectors(
+    embeddings_path: Path, data_hash: str, row_count: int, *,
+    local_dataset: str | None, local_encoder: str | None,
+) -> tuple[np.ndarray, str, str | None, dict]:
+    pinned_hash = _WCEP_EMBEDDING_HASHES.get(data_hash)
+    named_primary = local_dataset is not None and local_encoder in (None, WCEP_PRIMARY_ENCODER)
+    if local_dataset is not None:
+        _, embeddings_path = local_wcep_paths(local_dataset, encoder=local_encoder)
+    vectors, digest, encoder_key, encoder = _load_embeddings(
+        embeddings_path, data_hash, row_count,
+        pinned_embeddings_hash=pinned_hash if named_primary else None, encoder=local_encoder,
     )
-    if dataset.data_sha256 != expected_data_hash:
-        raise ValueError(f"source data changed while preparing the stream: {data_path}")
-    metadata_path = embeddings_path.with_suffix(".json")
-    if _WCEP_EMBEDDING_HASHES.get(dataset.data_sha256) == dataset.embeddings_sha256:
+    if digest == pinned_hash:
         encoder = _PINNED_ENCODER
-    elif metadata_path.is_file():
-        metadata = json.loads(metadata_path.read_bytes())
-        if (metadata.get("data_sha256"), metadata.get("sha256")) != (
-            dataset.data_sha256, dataset.embeddings_sha256,
-        ):
-            raise ValueError(f"source embedding metadata changed: {metadata_path}")
-        encoder = metadata.get("encoder")
-        if not isinstance(encoder, dict) or any(encoder.get(key) is None for key in _PINNED_ENCODER):
-            raise ValueError(f"full encoder provenance is required: {metadata_path}")
-    else:
-        raise ValueError(f"encoder provenance is required: {embeddings_path}")
+    elif encoder is None or any(encoder.get(key) is None for key in _PINNED_ENCODER):
+        raise ValueError(f"full encoder provenance is required: {embeddings_path.with_suffix('.json')}")
     if local_dataset is not None:
         expected_encoder = WCEP_ENCODERS[local_encoder or WCEP_PRIMARY_ENCODER]
         if (encoder["name"], encoder["revision"]) != expected_encoder:
             raise ValueError(f"embedding model revision does not match the local encoder: {embeddings_path}")
-    return dataset, encoder
+    return vectors, digest, encoder_key, encoder
 
 
 def _copy_vectors(path, background_vectors, donor_vectors, sources):
@@ -297,24 +288,24 @@ def prepare_injected_wcep(
             "injected_articles": len(row_sources) - len(background_rows), "classes": classes,
         }
         if output_embeddings is not None:
-            base, base_encoder = _source_vectors(
-                background_path, background_embeddings, background_hash,
+            base_vectors, base_digest, encoder_key, base_encoder = _source_vectors(
+                background_embeddings, background_hash, len(background_rows),
                 local_dataset=local_background, local_encoder=encoder,
             )
-            donor_input, donor_encoder = _source_vectors(
-                donor_path, donor_embeddings, donor_hash, local_dataset=local_donor, local_encoder=encoder,
+            donor_vectors, donor_digest, _, donor_encoder = _source_vectors(
+                donor_embeddings, donor_hash, len(donor_labels), local_dataset=local_donor, local_encoder=encoder,
             )
             encoder_identity = {key: base_encoder[key] for key in _PINNED_ENCODER}
             if any(value != donor_encoder[key] for key, value in encoder_identity.items()):
                 raise ValueError("background and donor embeddings must use the same encoder and preprocessing")
-            _copy_vectors(temporary[output_embeddings], base.embeddings, donor_input.embeddings, row_sources)
+            _copy_vectors(temporary[output_embeddings], base_vectors, donor_vectors, row_sources)
             digest = _file_sha256(temporary[output_embeddings])
             _write_json(temporary[output_embeddings.with_suffix(".json")], {
                 "data_sha256": result["data_sha256"], "sha256": digest,
-                "encoder": {"key": base.encoder, **encoder_identity},
-                "rows": len(row_sources), "dimension": base.embeddings.shape[1],
-                "background_embeddings_sha256": base.embeddings_sha256,
-                "donor_embeddings_sha256": donor_input.embeddings_sha256,
+                "encoder": {"key": encoder_key, **encoder_identity},
+                "rows": len(row_sources), "dimension": base_vectors.shape[1],
+                "background_embeddings_sha256": base_digest,
+                "donor_embeddings_sha256": donor_digest,
             })
             result["embeddings_sha256"] = digest
         _write_json(temporary[scenario], result)

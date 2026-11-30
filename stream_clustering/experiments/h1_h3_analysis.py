@@ -155,7 +155,6 @@ def _within_budget(points: list[tuple[float | None, float | None]]) -> dict:
     complete = [(p, g) for p, g in points if p is not None and g is not None]
     slope = None
     if len(complete) >= 2:
-        # Center on the first point first so identical precisions stay exactly equal.
         first_p, first_g = complete[0]
         shifted = [(p - first_p, g - first_g) for p, g in complete]
         mean_p = sum(p for p, _ in shifted) / len(shifted)

@@ -24,7 +24,6 @@ class _JointEngine(StreamEngine):
 
     def _emit(self, kind: str, **values) -> None:
         if kind in ("arrival", "move") and not values["existing_target"]:
-            # Numeric cluster IDs can shift after the first intervention.
             self.origins[values["target"]] = (self.t, values["row_id"], values.get("round", 0))
         super()._emit(kind, **values)
 

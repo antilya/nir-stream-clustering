@@ -80,7 +80,6 @@ def _paired_bootstrap(pairs: dict[str, dict], *, days: int, block_days: int) -> 
     samples = (starts[:, :, None] + np.arange(block_days)).reshape(replicates, -1)[:, :days]
     conditions = {}
     for case_id, pair in pairs.items():
-        # Prefix sums cover the same draws, including the truncated final block.
         gain_prefix = np.cumsum([0, *pair["daily_gain"]], dtype=np.int64)
         count_prefix = np.cumsum([0, *pair["daily_class_count"]], dtype=np.int64)
         totals = (gain_prefix[ends] - gain_prefix[starts]).sum(axis=1)

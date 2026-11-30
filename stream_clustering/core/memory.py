@@ -60,9 +60,3 @@ class CenterTable:
             self._vectors[row + 1:size + 1] = self._vectors[row:size]
             self._ids.insert(row, cluster_id)
         self._vectors[row] = center
-
-
-@dataclass
-class Pending:
-    target: int
-    remaining: int

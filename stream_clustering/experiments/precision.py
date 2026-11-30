@@ -5,12 +5,13 @@ from numpy.typing import ArrayLike
 
 from ..core.engine import EngineConfig, StreamEngine
 from ..core.evaluation import Evaluator, transfer_category
+from ..core.vectors import NormalizedEmbeddings
 
 
 class PrecisionEngine(StreamEngine):
     def __init__(
         self,
-        embeddings: ArrayLike,
+        embeddings: ArrayLike | NormalizedEmbeddings,
         *,
         config: EngineConfig | None,
         budget: int | None,
@@ -114,6 +115,6 @@ class PrecisionEngine(StreamEngine):
             "actual_delay": self.delay,
             "memory_eligible": self._memory_eligible(row_id),
             "move_index": transfer["move_index"],
-            "pending": row_id in self.pending,
+            "pending": self._is_pending(row_id),
         })
         return accepted

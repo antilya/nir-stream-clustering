@@ -5,6 +5,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ....core.engine import EngineConfig, StreamEngine
+from ....core.vectors import NormalizedEmbeddings
 
 
 def admission_fraction(result: dict, *, memory_days: int | None) -> dict:
@@ -45,7 +46,7 @@ def quota_accounting(result: dict, fraction: Fraction, *, memory_days: int | Non
 class ConfidenceQuotaEngine(StreamEngine):
     def __init__(
         self,
-        embeddings: ArrayLike,
+        embeddings: ArrayLike | NormalizedEmbeddings,
         config: EngineConfig | None = None,
         budget: int | None = None,
         observer: Callable[[dict, StreamEngine], None] | None = None,
@@ -101,8 +102,6 @@ class ConfidenceQuotaEngine(StreamEngine):
         return steps, qualifying
 
     def _review_round(self, candidates: list[int], round_index: int) -> None:
-        # Existing centers stay fixed within a round. Only newborn admissions
-        # affect later targets, and the confidence policy never delays them.
         steps, ranked = self._preview(candidates) if candidates else ([], [])
         before = self._eligible_moves
         after = before + len(ranked)

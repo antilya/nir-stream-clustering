@@ -4,6 +4,7 @@ from itertools import chain
 from statistics import fmean
 
 from ...core.engine import EngineConfig
+from ...core.vectors import NormalizedEmbeddings
 from ...datasets.data import WCEPDataset, order_rows
 from ..experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _class_gains, _run_wcep
 from ..h1_h3_analysis import summarize_h1, summarize_transfer_precision
@@ -118,15 +119,18 @@ def run_robustness(
         raise ValueError("injected class labels are absent from the stream")
     fixed_rows = frozenset(row for row, label in dataset.labels.items() if label in injected)
 
+    embeddings = NormalizedEmbeddings(dataset.embeddings)
     orders = []
     for seed in chain((None,), range(repeats)):
         order = order_rows(dataset, seed, fixed_rows=fixed_rows)
         cells, early_gains = {}, {}
         for budget in budgets:
-            immediate = _run_wcep(dataset, order, budget=budget, delay=0, config=config, seed=seed)
+            immediate = _run_wcep(
+                dataset, order, embeddings=embeddings, budget=budget, delay=0, config=config, seed=seed,
+            )
             for delay in delays:
                 current = immediate if delay == 0 else _run_wcep(
-                    dataset, order, budget=budget, delay=delay, config=config, seed=seed,
+                    dataset, order, embeddings=embeddings, budget=budget, delay=delay, config=config, seed=seed,
                 )
                 cells[budget, delay], early_gains[budget, delay] = _cell(
                     dataset, order, immediate, current, injected,

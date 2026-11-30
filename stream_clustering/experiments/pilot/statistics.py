@@ -59,7 +59,6 @@ def _calendar(run: dict) -> tuple[list[date], np.ndarray]:
             raise ValueError("daily counts must be nonnegative integers")
         if counts[2] > counts[1]:
             raise ValueError("flagged errors must be a subset of errors")
-        # Repeated transfers are separate events and may outnumber arrivals.
         values[(day - start).days] = counts
     if values[:, 0].sum() == 0:
         raise ValueError("article exposure must be positive")
@@ -194,8 +193,6 @@ def summarize_run(run: dict) -> dict:
             censored += not endpoints
         symbol = "S" if error else "W"
         for m, record in virtual.items():
-            # An absent clock is uninstrumented, while a clock with value None
-            # may be censored if none of its other endpoints were observed.
             if m not in virtual_times:
                 continue
             elapsed = virtual_times[m]
@@ -295,8 +292,6 @@ def _paired_daily(high: dict, low: dict) -> np.ndarray:
     if high_classes.keys() != low_classes.keys():
         raise ValueError("paired runs must contain the same classes")
 
-    # Store the full class delay difference on its first day, preserving
-    # classes whose observation crosses a block boundary.
     daily = np.zeros((len(days), 5), dtype=float)
     daily[:, :3] = np.column_stack((high_daily[:, 0], high_daily[:, 1], low_daily[:, 1]))
     for class_id, high_row in high_classes.items():
@@ -319,7 +314,6 @@ def _paired_bootstrap(
     rng = np.random.default_rng(seed)
     starts = rng.integers(0, day_count - block_days + 1, (replicates, block_count))
     lengths = np.minimum(block_days, day_count - block_days * np.arange(block_count))
-    # Use the same blocks for both budgets and every comparison statistic.
     prefix = np.vstack((np.zeros(daily.shape[1]), np.cumsum(daily, axis=0)))
     totals = (prefix[starts + lengths] - prefix[starts]).sum(axis=1)
     values = np.full((replicates, 3), np.nan)

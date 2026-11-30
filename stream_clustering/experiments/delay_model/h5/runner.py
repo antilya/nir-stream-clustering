@@ -5,6 +5,7 @@ from math import isfinite
 
 from ....core.engine import EngineConfig, StreamEngine
 from ....core.evaluation import Evaluator
+from ....core.vectors import NormalizedEmbeddings
 from ....datasets.data import WCEPDataset
 from ...experiment import WCEP_CONFIG, WCEP_LOW_BUDGET, _finish_stream, _wcep_report
 from ..paired import PAIRED_DELAYS
@@ -56,18 +57,18 @@ def _calibration(reports: Iterable[dict], dataset: WCEPDataset) -> tuple[dict, d
 
 
 def _rollout(
-    dataset: WCEPDataset, config: EngineConfig, budget_name: str, *,
+    dataset: WCEPDataset, embeddings: NormalizedEmbeddings, config: EngineConfig, budget_name: str, *,
     policy: str, delay: int | None, fraction: Fraction | None = None,
 ) -> dict:
     budget = _BUDGETS[budget_name]
     evaluator = Evaluator(dataset, virtual_delays=PAIRED_DELAYS)
     if policy == "confidence":
         engine = ConfidenceQuotaEngine(
-            dataset.embeddings, config=config, budget=budget, observer=evaluator, fraction=fraction,
+            embeddings, config=config, budget=budget, observer=evaluator, fraction=fraction,
         )
     else:
         hold = len(dataset.articles) + 1 if delay is None else delay
-        engine = StreamEngine(dataset.embeddings, config, budget, hold, evaluator)
+        engine = StreamEngine(embeddings, config, budget, hold, evaluator)
     result = _finish_stream(engine, evaluator, dataset.articles, dataset.order)
     report = _wcep_report(dataset, engine, result)
     usage = report["budget_use"]
@@ -91,7 +92,8 @@ def _condition(config: EngineConfig, budget_name: str, policy: str, delay: int |
 
 
 def _confidence_case(
-    dataset: WCEPDataset, config: EngineConfig, budget_name: str, group: str, delay: int,
+    dataset: WCEPDataset, embeddings: NormalizedEmbeddings,
+    config: EngineConfig, budget_name: str, group: str, delay: int,
     cases: dict, ratio: list[int] | None,
 ) -> dict:
     if ratio is None:
@@ -102,7 +104,9 @@ def _confidence_case(
         }
     fraction = Fraction(*ratio)
     if 0 < fraction < 1:
-        return _rollout(dataset, config, budget_name, policy="confidence", delay=delay, fraction=fraction)
+        return _rollout(
+            dataset, embeddings, config, budget_name, policy="confidence", delay=delay, fraction=fraction,
+        )
 
     alias = f"{group}_{'m0' if fraction else 'never'}"
     endpoint = cases[alias]
@@ -139,6 +143,7 @@ def run_h5(dataset: WCEPDataset, *, calibration_reports: Iterable[dict]) -> dict
     source, coefficients = _calibration(calibration_reports, dataset)
     if not dataset.order:
         raise ValueError("stream is empty")
+    embeddings = NormalizedEmbeddings(dataset.embeddings)
     start_day = dataset.articles[dataset.order[0]].day.isoformat()
     end_day = dataset.articles[dataset.order[-1]].day.isoformat()
     configs = {threshold: replace(WCEP_CONFIG, review_threshold=threshold / 100) for threshold in _REVIEW_THRESHOLDS}
@@ -147,7 +152,7 @@ def run_h5(dataset: WCEPDataset, *, calibration_reports: Iterable[dict]) -> dict
         for threshold, config in configs.items() for budget in _BUDGETS
     }
     cases = {
-        f"{group}_m0": _rollout(dataset, config, budget, policy="finite", delay=0)
+        f"{group}_m0": _rollout(dataset, embeddings, config, budget, policy="finite", delay=0)
         for group, (config, budget) in groups.items()
     }
     predictions = {
@@ -158,8 +163,8 @@ def run_h5(dataset: WCEPDataset, *, calibration_reports: Iterable[dict]) -> dict
     }
     for group, (config, budget) in groups.items():
         for delay in PAIRED_DELAYS:
-            cases[f"{group}_m{delay}"] = _rollout(dataset, config, budget, policy="finite", delay=delay)
-        cases[f"{group}_never"] = _rollout(dataset, config, budget, policy="never", delay=None)
+            cases[f"{group}_m{delay}"] = _rollout(dataset, embeddings, config, budget, policy="finite", delay=delay)
+        cases[f"{group}_never"] = _rollout(dataset, embeddings, config, budget, policy="never", delay=None)
 
     fractions = {}
     for group, (config, budget) in groups.items():
@@ -167,7 +172,9 @@ def run_h5(dataset: WCEPDataset, *, calibration_reports: Iterable[dict]) -> dict
             case_id, finite = f"{group}_conf{delay}", f"{group}_m{delay}"
             accounting = admission_fraction(cases[finite]["result"], memory_days=config.memory_days)
             fractions[case_id] = {"source_case_id": finite, "accounting": accounting}
-            cases[case_id] = _confidence_case(dataset, config, budget, group, delay, cases, accounting["fraction"])
+            cases[case_id] = _confidence_case(
+                dataset, embeddings, config, budget, group, delay, cases, accounting["fraction"],
+            )
 
     def compare(before: str, after: str) -> dict:
         return pair_h5(
