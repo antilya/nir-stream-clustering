@@ -1,0 +1,17 @@
+primary_encoder = "all-roberta-large-v1"
+
+[release]
+url = "https://github.com/antilya/nir-stream-clustering/releases/download/wcep-embeddings-v1/wcep-data.zip"
+sha256 = "5a09a33a6b95f0ca5819696f87d83666c4f3dc390dea3ed892569b153d129dd4"
+
+[datasets.WCEP18]
+data_file = "WCEP18_raw.json"
+data_sha256 = "3d1665b8d50585075ab0ed45b0a823b1672f40158eb64bf40d40b5f4d2f0b48e"
+embeddings = "WCEP18_embeddings.npy"
+embeddings_sha256 = "b55b0e22d7cd97ab8aad3fb835c0bbad071bfcc1ada8281c3140eb37b85ca337"
+
+[datasets.WCEP19]
+data_file = "WCEP19_prepared.json"
+data_sha256 = "8bf3e7fddf3b3b4117ba97324c2e0bdccc56b95bffe56caa0e83ebd59d4cbfd3"
+embeddings = "WCEP19_embeddings.npy"
+embeddings_sha256 = "ce1197f54bfc680f4ecdbb638360e4297b5538537afd89dab70c783b9d4e369f"

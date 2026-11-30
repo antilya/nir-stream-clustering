@@ -5,7 +5,7 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .data import WCEP_DATASETS, WCEP_PRIMARY_ENCODER, load_local_wcep, load_wcep, local_wcep_paths
+from .data import WCEP_DATA_DIR, WCEP_DATASETS, WCEP_PRIMARY_ENCODER, load_local_wcep, load_wcep, local_wcep_paths
 from .diagnostic_effects import summarize_single_effects
 from .diagnostic_windows import compare_exposure_runs
 from .embeddings import WCEP_ENCODERS, encode_wcep
@@ -30,6 +30,7 @@ from .injection import (
 from .joint import run_joint_effects
 from .paired import PAIRED_DELAYS, run_paired_effects
 from .pilot import run_pilot
+from .prepare_data import prepare_datasets
 from .robustness import ROBUSTNESS_BUDGETS, ROBUSTNESS_DELAYS, ROBUSTNESS_REPEATS, run_robustness
 from .threshold import compare_wcep_thresholds
 from .threshold_inference import H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED
@@ -181,6 +182,7 @@ def _saved_model_diagnostics(args) -> dict:
 def main() -> None:
     parser = ArgumentParser()
     commands = parser.add_subparsers(dest="command")
+    commands.add_parser("prepare-data", help="Prepare both WCEP datasets from the release archive")
     load = commands.add_parser("load", help="Load WCEP data")
     run = commands.add_parser("run", help="Run a WCEP experiment")
     pilot = commands.add_parser("pilot", help="Run the full WCEP18 pilot")
@@ -292,6 +294,11 @@ def main() -> None:
         commands.choices[args.command].error(f"output already exists: {args.output}")
 
     try:
+        if args.command == "prepare-data":
+            print(f"Preparing WCEP inputs in {WCEP_DATA_DIR}", flush=True)
+            for name, path in prepare_datasets(WCEP_DATA_DIR).items():
+                print(f"{name}: {path}")
+            return
         if args.command == "encode":
             print(f"Saved {_encode(args, encode)}")
             return

@@ -15,7 +15,7 @@ import numpy as np
 from .data import (
     WCEP_PRIMARY_ENCODER,
     _WCEP_EMBEDDING_HASHES,
-    _WCEP_LOCAL_INPUTS,
+    _WCEP_DATASET_FILES,
     _file_sha256,
     _read_articles,
     load_local_wcep,
@@ -45,7 +45,7 @@ _PINNED_ENCODER = {
 def _read_source(path, local_dataset):
     payload = path.read_bytes()
     digest = hashlib.sha256(payload).hexdigest()
-    if local_dataset is not None and digest != _WCEP_LOCAL_INPUTS[local_dataset.upper()][1]:
+    if local_dataset is not None and digest != _WCEP_DATASET_FILES[local_dataset.upper()].data_sha256:
         raise ValueError(f"data checksum mismatch: {path}")
     columns = json.loads(payload)
     return columns, digest, _read_articles(columns)

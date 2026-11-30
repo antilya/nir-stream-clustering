@@ -1,5 +1,6 @@
 import hashlib
 import json
+import tomllib
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -9,23 +10,27 @@ from pathlib import Path
 import numpy as np
 
 
-_LOCAL_DATA = Path(__file__).resolve().parents[1] / "data"
-_WCEP_LOCAL_INPUTS = {
-    "WCEP18": (
-        "WCEP18_raw.json",
-        "3d1665b8d50585075ab0ed45b0a823b1672f40158eb64bf40d40b5f4d2f0b48e",
-        "b55b0e22d7cd97ab8aad3fb835c0bbad071bfcc1ada8281c3140eb37b85ca337",
-    ),
-    "WCEP19": (
-        "WCEP19_prepared.json",
-        "8bf3e7fddf3b3b4117ba97324c2e0bdccc56b95bffe56caa0e83ebd59d4cbfd3",
-        "ce1197f54bfc680f4ecdbb638360e4297b5538537afd89dab70c783b9d4e369f",
-    ),
-}
-WCEP_DATASETS = tuple(_WCEP_LOCAL_INPUTS)
-WCEP_PRIMARY_ENCODER = "all-roberta-large-v1"
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+WCEP_DATA_DIR = _PROJECT_ROOT / "data"
+
+
+@dataclass(frozen=True)
+class _DatasetFiles:
+    data_file: str
+    data_sha256: str
+    embeddings: str
+    embeddings_sha256: str
+
+
+with (_PROJECT_ROOT / "datasets.toml").open("rb") as source:
+    _manifest = tomllib.load(source)
+
+WCEP_PRIMARY_ENCODER = _manifest["primary_encoder"]
+_WCEP_RELEASE = _manifest["release"]
+_WCEP_DATASET_FILES = {name: _DatasetFiles(**entry) for name, entry in _manifest["datasets"].items()}
+WCEP_DATASETS = tuple(_WCEP_DATASET_FILES)
 _WCEP_EMBEDDING_HASHES = {
-    data_hash: embeddings_hash for _, data_hash, embeddings_hash in _WCEP_LOCAL_INPUTS.values()
+    files.data_sha256: files.embeddings_sha256 for files in _WCEP_DATASET_FILES.values()
 }
 
 
@@ -209,24 +214,24 @@ def load_wcep(
 def local_wcep_paths(name: str, *, encoder: str | None = None) -> tuple[Path, Path]:
     name = name.upper()
     try:
-        data_file = _WCEP_LOCAL_INPUTS[name][0]
+        files = _WCEP_DATASET_FILES[name]
     except KeyError as error:
         raise ValueError(f"unknown dataset: {name}") from error
     if encoder is None or encoder == WCEP_PRIMARY_ENCODER:
-        embeddings_file = f"{name}_embeddings.npy"
+        embeddings_file = files.embeddings
     else:
         if not all(part.isalnum() for part in encoder.split("-")):
             raise ValueError(f"invalid encoder name: {encoder}")
         embeddings_file = f"{name}_{encoder}_embeddings.npy"
-    return _LOCAL_DATA / data_file, _LOCAL_DATA / embeddings_file
+    return WCEP_DATA_DIR / files.data_file, WCEP_DATA_DIR / embeddings_file
 
 
 def load_local_wcep(name: str, *, encoder: str | None = None) -> WCEPDataset:
     data_path, embeddings_path = local_wcep_paths(name, encoder=encoder)
-    _, data_hash, embeddings_hash = _WCEP_LOCAL_INPUTS[name.upper()]
+    files = _WCEP_DATASET_FILES[name.upper()]
     return _load_wcep(
         data_path, embeddings_path,
-        expected_data_hash=data_hash,
-        pinned_embeddings_hash=embeddings_hash if encoder in (None, WCEP_PRIMARY_ENCODER) else None,
+        expected_data_hash=files.data_sha256,
+        pinned_embeddings_hash=files.embeddings_sha256 if encoder in (None, WCEP_PRIMARY_ENCODER) else None,
         encoder=encoder,
     )

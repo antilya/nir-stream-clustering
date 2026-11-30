@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from fractions import Fraction
 
-from .data import _WCEP_LOCAL_INPUTS
+from .data import _WCEP_DATASET_FILES
 from .threshold_inference import (
     H4_BLOCK_DAYS, H4_REPLICATES, H4_SEED, conditional_balance, summarize_h4,
 )
@@ -85,8 +85,8 @@ def compare_wcep_thresholds(
             raise ValueError("threshold forecast requires a complete calibration")
         if source["data_sha256"] == target["data_sha256"]:
             raise ValueError("threshold comparison requires two different streams")
-        if (source["data_sha256"] == _WCEP_LOCAL_INPUTS["WCEP19"][1]
-                or target["data_sha256"] == _WCEP_LOCAL_INPUTS["WCEP18"][1]):
+        if (source["data_sha256"] == _WCEP_DATASET_FILES["WCEP19"].data_sha256
+                or target["data_sha256"] == _WCEP_DATASET_FILES["WCEP18"].data_sha256):
             raise ValueError("H4 requires calibration on WCEP18 and evaluation on WCEP19")
         condition = {key: source[key] for key in _CONDITION_KEYS}
         if condition != {key: target[key] for key in _CONDITION_KEYS}:

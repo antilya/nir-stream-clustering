@@ -1,6 +1,6 @@
 from dataclasses import asdict
 
-from .data import WCEPDataset, _WCEP_LOCAL_INPUTS, order_rows
+from .data import WCEPDataset, _WCEP_DATASET_FILES, order_rows
 from .engine import StreamEngine
 from .experiment import WCEP_CONFIG, _run_wcep
 from .pilot_statistics import compare_runs, select_low_budget, summarize_run
@@ -31,8 +31,8 @@ def _calibrate_budget(dataset: WCEPDataset) -> dict:
 
 def run_pilot(dataset: WCEPDataset) -> dict:
     """Run the WCEP18 pilot with the fixed grid and frozen input pair."""
-    _, data_hash, embeddings_hash = _WCEP_LOCAL_INPUTS["WCEP18"]
-    if (dataset.data_sha256, dataset.embeddings_sha256) != (data_hash, embeddings_hash):
+    files = _WCEP_DATASET_FILES["WCEP18"]
+    if (dataset.data_sha256, dataset.embeddings_sha256) != (files.data_sha256, files.embeddings_sha256):
         raise ValueError("the pilot requires the pinned WCEP18 data and embeddings")
 
     calibration = _calibrate_budget(dataset)
